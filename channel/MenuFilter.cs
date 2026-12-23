@@ -14,27 +14,11 @@ namespace RoRCheatPanel.Channel
             "Выдать все видимые", "Give all visible", "Dar todos los visibles"
         };
 
-        private static readonly HashSet<string> Once = new HashSet<string>
+        // Unity GUI can run Layout, Repaint and input within the same frame.
+        // Suppression must not change between calls for the same button.
+        public static bool Drop(string text)
         {
-            "Всех ко мне", "Everyone to me", "Todos a mí",
-            "Все сюда", "All here", "Todos aquí"
-        };
-
-        public static bool Drop(string text, int frame, ref int seenFrame, HashSet<string> seen)
-        {
-            if (string.IsNullOrEmpty(text) || seen == null)
-                return false;
-            if (Hidden.Contains(text))
-                return true;
-            if (!Once.Contains(text))
-                return false;
-            if (seenFrame != frame)
-            {
-                seenFrame = frame;
-                seen.Clear();
-            }
-
-            return !seen.Add(text);
+            return !string.IsNullOrEmpty(text) && Hidden.Contains(text);
         }
     }
 }

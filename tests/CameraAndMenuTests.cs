@@ -36,14 +36,15 @@ namespace RoRCheatPanel.Channel.Tests
         [Fact]
         public void GiveAllVisibleAndDuplicateJokesStayHidden()
         {
-            var seen = new HashSet<string>();
-            var frame = -1;
-            Assert.True(MenuFilter.Drop("Выдать все видимые", 1, ref frame, seen));
-            Assert.True(MenuFilter.Drop("Give all visible", 1, ref frame, seen));
-            Assert.True(MenuFilter.Drop("Пьяная камера", 1, ref frame, seen));
-            Assert.False(MenuFilter.Drop("Всех ко мне", 1, ref frame, seen));
-            Assert.True(MenuFilter.Drop("Всех ко мне", 1, ref frame, seen));
-            Assert.False(MenuFilter.Drop("Случайный предмет", 2, ref frame, seen));
+            Assert.True(MenuFilter.Drop("Give all visible"));
+            Assert.True(MenuFilter.Drop("Drunk camera"));
+            Assert.False(MenuFilter.Drop(null));
+            for (var guiPass = 0; guiPass < 3; guiPass++)
+            {
+                Assert.False(MenuFilter.Drop("Everyone to me"));
+                Assert.False(MenuFilter.Drop("All here"));
+                Assert.False(MenuFilter.Drop("Todos aquí"));
+            }
         }
 
         [Theory]

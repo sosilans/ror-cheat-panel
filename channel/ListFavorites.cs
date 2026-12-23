@@ -53,13 +53,28 @@ namespace RoRCheatPanel.Channel
         }
 
         private static SkillSlot _skillSlot = SkillSlot.Primary;
+        private static SkillSlot _pendingSkillSlot = SkillSlot.Primary;
+        private static bool _experimentalSkills;
+        private static bool _pendingExperimentalSkills;
+        private static readonly HashSet<SkillDef> NativeSkills = new HashSet<SkillDef>();
+        private static readonly HashSet<SkillDef> CurrentFamily = new HashSet<SkillDef>();
+        private static readonly ArrayList FilteredSkills = new ArrayList();
+        private static string _skillContext;
 
         private static void DrawSkillBar()
         {
+            if (Event.current.type == EventType.Layout)
+            {
+                _skillSlot = _pendingSkillSlot;
+                _experimentalSkills = _pendingExperimentalSkills;
+            }
             SlotChoice(SkillSlot.Primary, "M1");
             SlotChoice(SkillSlot.Secondary, "M2");
             SlotChoice(SkillSlot.Utility, "Shift");
             SlotChoice(SkillSlot.Special, "R");
+            _pendingExperimentalSkills = GUILayout.Toggle(_experimentalSkills,
+                new GUIContent(Tr("\u0427\u0443\u0436\u0438\u0435", "Experimental", "Experimentales"),
+                    Tr("\u0427\u0443\u0436\u0438\u0435 \u0441\u043a\u0438\u043b\u043b\u044b \u043c\u043e\u0433\u0443\u0442 \u043d\u0435 \u0440\u0430\u0431\u043e\u0442\u0430\u0442\u044c.", "Foreign skills may not work.", "Las habilidades ajenas pueden fallar.")), GUILayout.Width(130f));
         }
 
         private static void SlotChoice(SkillSlot slot, string label)
@@ -72,7 +87,7 @@ namespace RoRCheatPanel.Channel
                 "The card skill is assigned here.",
                 "Aquí se asigna la habilidad de la tarjeta.");
             if (GUILayout.Button(new GUIContent(label, tip), GUILayout.Height(26f)))
-                _skillSlot = slot;
+                _pendingSkillSlot = slot;
             GUI.backgroundColor = prev;
         }
 
@@ -98,8 +113,72 @@ namespace RoRCheatPanel.Channel
                 return;
             }
 
+            var key = Key(rows[0]);
             Promote(list);
-            DrawGrid(list);
+            if (key.StartsWith("item:", StringComparison.Ordinal))
+                DrawInventoryGrid(list, ItemPages, "ItemsTab");
+            else if (key.StartsWith("equip:", StringComparison.Ordinal))
+                DrawInventoryGrid(list, EquipmentPages, "EquipmentTab");
+            else if (key.StartsWith("body:", StringComparison.Ordinal))
+                DrawInventoryGrid(list, BodyPages, "CharactersTab");
+            else if (key.StartsWith("skill:", StringComparison.Ordinal))
+                DrawSkillGrid(list);
+            else if (key.StartsWith("ach:", StringComparison.Ordinal))
+                DrawInventoryGrid(list, AchievementPages, "AchievementsTab");
+            else if (key.StartsWith("stage:", StringComparison.Ordinal))
+                DrawInventoryGrid(list, StagePages, "StagesTab");
+            else
+                DrawGrid(list, 0, list.Count);
+        }
+
+        private static void DrawSkillGrid(IList list)
+        {
+            if (Event.current.type == EventType.Layout)
+            {
+                NativeSkills.Clear();
+                var context = new System.Text.StringBuilder(_skillSlot.ToString());
+                context.Append(_experimentalSkills ? "+all" : "+native");
+                bool first = true;
+                foreach (var user in Targets())
+                {
+                    if (user == null) continue;
+                    var body = user.GetCurrentBody();
+                    context.Append('|').Append(user.GetInstanceID()).Append(':').Append(body != null ? (int)body.bodyIndex : -1);
+                    CurrentFamily.Clear();
+                    var prefab = body != null ? BodyCatalog.GetBodyPrefab(body.bodyIndex) : null;
+                    var locator = prefab != null ? prefab.GetComponent<SkillLocator>() : null;
+                    var liveSkill = body != null && body.skillLocator != null ? body.skillLocator.GetSkill(_skillSlot) : null;
+                    var skill = locator != null && liveSkill != null ? locator.GetSkill(_skillSlot) : null;
+                    var family = skill != null ? skill.skillFamily : null;
+                    if (family != null && family.variants != null)
+                        foreach (var variant in family.variants)
+                            if (variant.skillDef != null) CurrentFamily.Add(variant.skillDef);
+                    if (first) NativeSkills.UnionWith(CurrentFamily);
+                    else NativeSkills.IntersectWith(CurrentFamily);
+                    first = false;
+                }
+                var signature = context.ToString();
+                if (_skillContext != signature)
+                {
+                    SkillPages.PendingPage = 0;
+                    _skillContext = signature;
+                }
+                FilteredSkills.Clear();
+                if (_experimentalSkills)
+                    foreach (var row in list) FilteredSkills.Add(row);
+                else if (list.Count > 0)
+                {
+                    var def = list[0].GetType().GetField("Def");
+                    foreach (var row in list)
+                        if (def?.GetValue(row) is SkillDef s && NativeSkills.Contains(s)) FilteredSkills.Add(row);
+                }
+            }
+            GUILayout.Label(_experimentalSkills
+                ? Tr("!\u00a0 \u0447\u0443\u0436\u0438\u0435 \u0441\u043a\u0438\u043b\u043b\u044b: \u043c\u043e\u0433\u0443\u0442 \u0441\u043b\u043e\u043c\u0430\u0442\u044c \u0430\u0442\u0430\u043a\u0443.", "! Foreign skills: may break the attack.", "! Habilidades ajenas: pueden romper el ataque.")
+                : Tr("\u0428\u0442\u0430\u0442\u043d\u044b\u0435 \u0441\u043a\u0438\u043b\u043b\u044b \u0434\u043b\u044f \u0432\u044b\u0431\u0440\u0430\u043d\u043d\u044b\u0445 \u0438\u0433\u0440\u043e\u043a\u043e\u0432 \u0438 \u0441\u043b\u043e\u0442\u0430.", "Native skills for the selected players and slot.", "Habilidades nativas del jugador y ranura elegidos."));
+            if (FilteredSkills.Count == 0)
+                GUILayout.Label(Tr("\u041d\u0435\u0442 \u0441\u043e\u0432\u043f\u0430\u0434\u0435\u043d\u0438\u0439.", "No matching skills.", "Sin coincidencias."));
+            DrawInventoryGrid(FilteredSkills, SkillPages, "SkillsTab");
         }
 
         private static void Promote(IList list)
@@ -122,26 +201,98 @@ namespace RoRCheatPanel.Channel
                 list.Add(rest[i]);
         }
 
-        private static void DrawGrid(IList list)
+        internal sealed class InventoryPages
         {
-            int cols;
-            float card;
-            Metrics(out cols, out card);
-            var col = 0;
-            GUILayout.BeginHorizontal();
-            for (var i = 0; i < list.Count; i++)
-            {
-                DrawCard(list[i], card);
-                col++;
-                if (col < cols)
-                    continue;
-                col = 0;
-                GUILayout.EndHorizontal();
-                GUILayout.BeginHorizontal();
-            }
+            public int Page;
+            public int PendingPage;
+            public string Search;
+            public int Count = -1;
+        }
 
+        private static readonly InventoryPages ItemPages = new InventoryPages();
+        private static readonly InventoryPages EquipmentPages = new InventoryPages();
+
+        private static readonly InventoryPages BodyPages = new InventoryPages();
+        private static readonly InventoryPages SkillPages = new InventoryPages();
+        private static readonly InventoryPages AchievementPages = new InventoryPages();
+        private static readonly InventoryPages StagePages = new InventoryPages();
+
+        private static void DrawInventoryGrid(IList list, InventoryPages state, string tab)
+        {
+            var search = Type.GetType("RoRCheatPanel.UI.Tabs." + tab + ", RoRCheatPanel")
+                ?.GetField("_search", BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null) as string;
+            Metrics(out var cols, out var card);
+            var pageSize = cols * 4;
+            PageRange(list.Count, pageSize, state, search, out var start, out var end);
+            DrawGrid(list, start, end);
+            DrawPageControls(list.Count, pageSize, state, false);
+            GUILayout.Space(8f);
+        }
+
+        internal static void PageRange(int count, int pageSize, InventoryPages state, string search,
+            out int start, out int end)
+        {
+            pageSize = Math.Max(1, pageSize);
+            var pageCount = Math.Max(1, (count + pageSize - 1) / pageSize);
+            // Commit navigation only in Layout; both bars use the same page through input and Repaint.
+            if (Event.current.type == EventType.Layout)
+            {
+                if (state.Count != count || state.Search != search)
+                    state.PendingPage = 0;
+                state.Search = search;
+                state.Count = count;
+                state.Page = Mathf.Clamp(state.PendingPage, 0, pageCount - 1);
+            }
+            var page = Mathf.Clamp(state.Page, 0, pageCount - 1);
+            start = page * pageSize;
+            end = Math.Min(start + pageSize, count);
+            GUILayout.Space(10f);
+            DrawPageControls(count, pageSize, state, true);
+            GUILayout.Space(7f);
+        }
+
+        internal static void DrawPageControls(int count, int pageSize, InventoryPages state, bool showCount)
+        {
+            var pageCount = Math.Max(1, (count + Math.Max(1, pageSize) - 1) / Math.Max(1, pageSize));
+            var page = Mathf.Clamp(state.Page, 0, pageCount - 1);
+            if (showCount)
+            {
+                GUILayout.BeginHorizontal();
+                GUILayout.FlexibleSpace();
+                GUILayout.Label(Tr("\u0412\u0441\u0435\u0433\u043e: ", "Total: ", "Total: ") + count);
+                GUILayout.FlexibleSpace();
+                GUILayout.EndHorizontal();
+            }
+            GUILayout.BeginHorizontal();
+            GUILayout.FlexibleSpace();
+            var enabled = GUI.enabled;
+            try
+            {
+                GUI.enabled = enabled && page > 0;
+                if (GUILayout.Button(new GUIContent("\u25c0", Tr("\u041f\u0440\u0435\u0434\u044b\u0434\u0443\u0449\u0430\u044f \u0441\u0442\u0440\u0430\u043d\u0438\u0446\u0430", "Previous page", "P\u00e1gina anterior")), GUILayout.Width(54f), GUILayout.Height(28f)))
+                    state.PendingPage = page - 1;
+                GUI.enabled = enabled;
+                var title = Tr("\u0421\u0442\u0440. ", "Page ", "P\u00e1g. ") + (page + 1) + " / " + pageCount;
+                GUILayout.Label(title, GUILayout.Width(112f), GUILayout.Height(28f));
+                GUI.enabled = enabled && page + 1 < pageCount;
+                if (GUILayout.Button(new GUIContent("\u25b6", Tr("\u0421\u043b\u0435\u0434\u0443\u044e\u0449\u0430\u044f \u0441\u0442\u0440\u0430\u043d\u0438\u0446\u0430", "Next page", "P\u00e1gina siguiente")), GUILayout.Width(54f), GUILayout.Height(28f)))
+                    state.PendingPage = page + 1;
+            }
+            finally { GUI.enabled = enabled; }
+            GUILayout.FlexibleSpace();
             GUILayout.EndHorizontal();
-            GUILayout.Space(12f);
+        }
+
+        private static void DrawGrid(IList list, int start, int end)
+        {
+            Metrics(out var cols, out var card);
+            for (var row = start; row < end; row += cols)
+            {
+                GUILayout.BeginHorizontal();
+                for (var i = row; i < Math.Min(row + cols, end); i++) DrawCard(list[i], card);
+                GUILayout.EndHorizontal();
+            }
+            GUILayout.Space(10f);
         }
 
         private static void Metrics(out int cols, out float card)
@@ -159,6 +310,11 @@ namespace RoRCheatPanel.Channel
             var key = Key(row);
             var tip = Describe(row);
             var title = Title(row);
+            if (row.GetType().GetField("Def")?.GetValue(row) is SkillDef skill && !NativeSkills.Contains(skill))
+            {
+                title = "! " + title;
+                tip = Tr("\u041d\u0435\u0448\u0442\u0430\u0442\u043d\u044b\u0439 \u0441\u043a\u0438\u043b\u043b \u0434\u043b\u044f \u044d\u0442\u043e\u0433\u043e \u0441\u043b\u043e\u0442\u0430; \u043c\u043e\u0436\u0435\u0442 \u043d\u0435 \u0440\u0430\u0431\u043e\u0442\u0430\u0442\u044c.", "Not native to the chosen slot; may not work.", "No pertenece a la ranura elegida; puede fallar.") + "\n" + tip;
+            }
             GUILayout.BeginVertical(GUILayout.Width(card));
             GUILayout.BeginHorizontal();
             GUILayout.FlexibleSpace();
@@ -166,7 +322,10 @@ namespace RoRCheatPanel.Channel
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
             GUILayout.FlexibleSpace();
-            var iconRect = GUILayoutUtility.GetRect(44f, 44f, GUILayout.Width(44f), GUILayout.Height(44f));
+            var mapCard = row.GetType().GetField("Def")?.GetValue(row) is SceneDef;
+            var iconWidth = mapCard ? Mathf.Max(44f, card - 12f) : 44f;
+            var iconHeight = mapCard ? 64f : 44f;
+            var iconRect = GUILayoutUtility.GetRect(iconWidth, iconHeight, GUILayout.Width(iconWidth), GUILayout.Height(iconHeight));
             GUI.Label(iconRect, new GUIContent(string.Empty, tip));
             if (Event.current.type == EventType.Repaint)
                 PaintIcon(row, iconRect);
@@ -184,7 +343,7 @@ namespace RoRCheatPanel.Channel
             if (def is ItemDef item)
             {
                 var qty = ReadQty();
-                if (GUILayout.Button(new GUIContent("+" + qty, tip), GUILayout.Width(width), GUILayout.Height(22f)))
+                if (GUILayout.Button(new GUIContent(Tr("Выдать", "Give", "Dar") + " +" + qty, tip), GUILayout.Width(width), GUILayout.Height(22f)))
                     Call("GiveItem", item, qty);
                 return;
             }
@@ -227,7 +386,10 @@ namespace RoRCheatPanel.Channel
             {
                 var display = row.GetType().GetField("Display")?.GetValue(row) as string;
                 if (GUILayout.Button(new GUIContent(Tr("Стать", "Become", "Ser"), tip), GUILayout.Width(width), GUILayout.Height(22f)))
+                {
+                    CharacterPersistence.RecordChoice(prefab);
                     Call("TransformBodyPrefab", prefab, display);
+                }
             }
         }
 
@@ -311,6 +473,19 @@ namespace RoRCheatPanel.Channel
 
         private static void PaintIcon(object row, Rect rect)
         {
+            if (row.GetType().GetField("Def")?.GetValue(row) is SceneDef scene)
+            {
+                var map = scene.previewTexture ?? row.GetType().GetField("Preview")?.GetValue(row) as Texture;
+                if (map != null)
+                    GUI.DrawTexture(rect, map, ScaleMode.ScaleToFit, true);
+                else
+                {
+                    var size = Mathf.Min(36f, Mathf.Min(rect.width, rect.height));
+                    GUI.DrawTexture(new Rect(rect.center.x-size/2f, rect.center.y-size/2f, size, size), Gem(), ScaleMode.ScaleToFit, true);
+                }
+                return;
+            }
+
             var sprite = LiveSprite(row);
             if (sprite != null && sprite.texture != null)
             {
@@ -348,7 +523,10 @@ namespace RoRCheatPanel.Channel
                 return;
             }
 
-            GUI.DrawTexture(rect, Gem(), ScaleMode.ScaleToFit, true);
+            if (row.GetType().GetField("Def")?.GetValue(row) is AchievementDef)
+                GUI.Box(rect, Tr("ДОСТ", "ACH", "LOG"));
+            else
+                GUI.DrawTexture(rect, Gem(), ScaleMode.ScaleToFit, true);
         }
 
         private static Sprite LiveSprite(object row)

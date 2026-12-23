@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Reflection.Emit;
 using System.Reflection;
 using HarmonyLib;
 using RoR2;
@@ -24,6 +25,7 @@ namespace RoRCheatPanel.Channel
         private static bool _aim;
         private static bool _brainless;
         private static bool _chaos;
+        private static bool _advancedInventory;
         private static bool _united;
         private static float _chaosAt;
         private static int _itemSlot;
@@ -32,6 +34,21 @@ namespace RoRCheatPanel.Channel
 
         public static void Install(Harmony harmony)
         {
+            var helpers = Type.GetType("RoRCheatPanel.UI.UiHelpers, RoRCheatPanel");
+            var toggle = helpers?.GetMethod("ToggleButton", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic,
+                null, new[] { typeof(string), typeof(bool), typeof(float) }, null);
+            if (toggle != null)
+                harmony.Patch(toggle, prefix: new HarmonyMethod(typeof(HostVanilla), nameof(LocalizeToggleName)));
+            var gameUtil = Type.GetType("RoRCheatPanel.GameUtil, RoRCheatPanel");
+            var gold = gameUtil?.GetMethod("GoldExplosion", BindingFlags.Public | BindingFlags.Static);
+            if (gold != null)
+                harmony.Patch(gold, prefix: new HarmonyMethod(typeof(HostVanilla), nameof(SpawnGoldExplosion)));
+            foreach (var methodName in new[] {"TryFunnyKick", "LaunchUp"})
+            {
+                var impulse = gameUtil?.GetMethod(methodName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                if (impulse != null)
+                    harmony.Patch(impulse, transpiler: new HarmonyMethod(typeof(HostVanilla), nameof(NetworkKickVelocity)));
+            }
             var tools = Type.GetType("RoRCheatPanel.UI.Tabs.ToolsTab, RoRCheatPanel");
             var toggles = tools?.GetMethod("DrawToggles", BindingFlags.NonPublic | BindingFlags.Static);
             if (toggles != null)
@@ -40,21 +57,137 @@ namespace RoRCheatPanel.Channel
             if (spawns != null)
                 harmony.Patch(spawns, postfix: new HarmonyMethod(typeof(HostVanilla), nameof(DrawTools)));
 
+            var achievements = Type.GetType("RoRCheatPanel.UI.Tabs.AchievementsTab, RoRCheatPanel");
+            var achievementsDraw = achievements?.GetMethod("Draw", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+            if (achievementsDraw != null)
+                harmony.Patch(achievementsDraw, transpiler: new HarmonyMethod(typeof(HostVanilla), nameof(TidyPlayerAdmin)));
             var players = Type.GetType("RoRCheatPanel.UI.Tabs.PlayersTab, RoRCheatPanel");
+            var playersDraw = players?.GetMethod("Draw", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+            if (playersDraw != null)
+                harmony.Patch(playersDraw, transpiler: new HarmonyMethod(typeof(HostVanilla), nameof(TidyPlayerAdmin)));
             var drawUser = players?.GetMethod("DrawUser", BindingFlags.NonPublic | BindingFlags.Static);
             if (drawUser != null)
-                harmony.Patch(drawUser, postfix: new HarmonyMethod(typeof(HostVanilla), nameof(DrawRevive)));
+                harmony.Patch(drawUser, transpiler: new HarmonyMethod(typeof(HostVanilla), nameof(LabelGuestDrag)), postfix: new HarmonyMethod(typeof(HostVanilla), nameof(DrawRevive)));
 
             var run = Type.GetType("RoRCheatPanel.UI.Tabs.RunTab, RoRCheatPanel");
+            var runDraw = run?.GetMethod("Draw", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+            if (runDraw != null)
+                harmony.Patch(runDraw, transpiler: new HarmonyMethod(typeof(HostVanilla), nameof(RemoveRunSurvivors)));
             var difficulty = run?.GetMethod("DrawDifficulty", BindingFlags.NonPublic | BindingFlags.Static);
             if (difficulty != null)
                 harmony.Patch(difficulty, postfix: new HarmonyMethod(typeof(HostVanilla), nameof(DrawKarma)));
+        }
+
+        private static GameObject _goldPack;
+        private static bool SpawnGoldExplosion()
+        {
+            if (!Host() || Run.instance == null) return false;
+            try
+            {
+                if (_goldPack == null)
+                {
+                    var type = AccessTools.TypeByName("RoR2.LegacyResourcesAPI");
+                    if (type != null)
+                        foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
+                        {
+                            var args = method.GetParameters();
+                            if (method.Name=="Load" && method.IsGenericMethodDefinition && args.Length==1 && args[0].ParameterType==typeof(string))
+                            {
+                                _goldPack = method.MakeGenericMethod(typeof(GameObject)).Invoke(null,new object[]{"Prefabs/NetworkedObjects/GildedMoneyPack"}) as GameObject;
+                                break;
+                            }
+                        }
+                }
+                if (_goldPack == null)
+                {
+                    Toast(Tr("\u0417\u043e\u043b\u043e\u0442\u043e \u043d\u0435 \u0437\u0430\u0433\u0440\u0443\u0437\u0438\u043b\u043e\u0441\u044c.", "Gold prefab unavailable.", "No se pudo cargar el oro."));
+                    return false;
+                }
+                var bodies = new List<CharacterBody>();
+                foreach (var user in Users("Targets"))
+                {
+                    var body = user.GetCurrentBody();
+                    if (body != null && body.healthComponent != null && body.healthComponent.alive) bodies.Add(body);
+                }
+                if (bodies.Count == 0)
+                {
+                    Toast(Tr("\u041d\u0435\u0442 \u0446\u0435\u043b\u0438 \u0434\u043b\u044f \u0437\u043e\u043b\u043e\u0442\u0430.", "No live target for gold.", "Sin objetivo vivo."));
+                    return false;
+                }
+                for (int i=0;i<16;i++)
+                    PowerUpDropletController.FirePowerUpDropletRandomly(_goldPack, TeamIndex.Player,
+                        bodies[i%bodies.Count].corePosition+Vector3.up*3f,
+                        new Vector3(-12f,8f,-12f),new Vector3(12f,16f,12f),null);
+                Toast(Tr("\u0417\u043e\u043b\u043e\u0442\u043e: 16 \u0441\u0430\u043c\u043e\u0440\u043e\u0434\u043a\u043e\u0432.", "Gold explosion: 16 nuggets.", "Explosi\u00f3n de oro: 16 pepitas."));
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[RoRCheatPanel.Channel] Gold explosion: "+ex.Message);
+                Toast(Tr("\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u0440\u0430\u0437\u0431\u0440\u043e\u0441\u0430\u0442\u044c \u0437\u043e\u043b\u043e\u0442\u043e.", "Gold explosion failed.", "No se pudo lanzar oro."));
+            }
+            return false;
+        }
+
+        private static IEnumerable<CodeInstruction> NetworkKickVelocity(IEnumerable<CodeInstruction> instructions)
+        {
+            var apply = AccessTools.Method(typeof(HostVanilla), nameof(ApplyKickVelocity));
+            foreach (var instruction in instructions)
+            {
+                if (instruction.opcode == OpCodes.Stfld && instruction.operand is FieldInfo field &&
+                    field.DeclaringType == typeof(CharacterMotor) && field.Name == "velocity" && field.FieldType == typeof(Vector3))
+                {
+                    instruction.opcode = OpCodes.Call;
+                    instruction.operand = apply;
+                }
+                yield return instruction;
+            }
+        }
+
+        private static void ApplyKickVelocity(CharacterMotor motor, Vector3 velocity)
+        {
+            if (motor == null || !NetworkServer.active) return;
+            if (motor.hasEffectiveAuthority)
+            {
+                motor.velocity = velocity;
+                return;
+            }
+            var impulse = PhysForceInfo.Create();
+            impulse.force = velocity;
+            impulse.massIsOne = true;
+            impulse.ignoreGroundStick = true;
+            impulse.resetVelocity = true;
+            motor.ApplyForceImpulse(in impulse);
+        }
+
+        private static IEnumerable<CodeInstruction> RemoveRunSurvivors(IEnumerable<CodeInstruction> instructions)
+        {
+            foreach (var instruction in instructions)
+            {
+                if ((instruction.opcode == OpCodes.Call || instruction.opcode == OpCodes.Callvirt) &&
+                    instruction.operand is MethodInfo method && method.Name == "DrawSurvivors" &&
+                    method.DeclaringType?.FullName == "RoRCheatPanel.UI.Tabs.RunTab" &&
+                    method.IsStatic && method.ReturnType == typeof(void) && method.GetParameters().Length == 0)
+                {
+                    instruction.opcode = OpCodes.Nop;
+                    instruction.operand = null;
+                }
+                yield return instruction;
+            }
         }
 
         private static void DrawKarma()
         {
             GUILayout.Space(6f);
             GUILayout.Label(Tr("Карма", "Karma", "Karma"));
+            var manager = KarmaManager.instance;
+            var available = manager != null && manager.IsKarmaEnabled() && NetworkServer.active;
+            if (!available)
+            {
+                GUILayout.Label(Tr("\u041a\u0430\u0440\u043c\u0430 \u0432 \u044d\u0442\u043e\u043c \u0440\u0430\u043d\u0435 \u0432\u044b\u043a\u043b\u044e\u0447\u0435\u043d\u0430 \u0438\u043b\u0438 \u043d\u0435 \u0433\u043e\u0442\u043e\u0432\u0430.", "Karma is disabled or not ready in this run.", "El karma est\u00e1 desactivado o no est\u00e1 listo."));
+                if (manager != null && NetworkServer.active && Run.instance != null && !manager.IsKarmaEnabled())
+                    if (GUILayout.Button(Tr("\u0412\u043a\u043b\u044e\u0447\u0438\u0442\u044c \u043a\u0430\u0440\u043c\u0443 (\u0442\u0435\u0441\u0442)", "Enable karma (test)", "Activar karma (prueba)"), GUILayout.Width(250f), GUILayout.Height(28f)))
+                        EnableKarmaForRun(manager);
+            }
             var now = ReadKarma();
             var max = MaxKarma();
             GUILayout.BeginHorizontal();
@@ -68,8 +201,14 @@ namespace RoRCheatPanel.Channel
                     "Поставить карму " + level + ". Только хост, только в забеге.",
                     "Set karma to " + level + ". Host only, during a run.",
                     "Poner karma en " + level + ". Solo anfitrión, en una partida.");
-                if (GUILayout.Button(new GUIContent(level.ToString(), tip), GUILayout.Width(110f), GUILayout.Height(28f)))
-                    SetKarma(level);
+                var oldEnabled = GUI.enabled;
+                GUI.enabled = oldEnabled && available;
+                try
+                {
+                    if (GUILayout.Button(new GUIContent(level.ToString(), tip), GUILayout.Width(110f), GUILayout.Height(28f)))
+                        SetKarma(level);
+                }
+                finally { GUI.enabled = oldEnabled; }
                 GUI.backgroundColor = prev;
                 if ((level + 1) % 5 == 0)
                 {
@@ -104,10 +243,52 @@ namespace RoRCheatPanel.Channel
                 return;
             }
 
-            var delta = level - manager.effectiveKarma;
-            if (delta != 0)
-                manager.ModifyKarma(delta);
+            if (!manager.IsKarmaEnabled())
+            {
+                Toast(Tr(
+                    "Карма выключена в правилах забега. Включи её перед новым забегом.",
+                    "Karma is off for this run. Enable it in the lobby before starting a new run.",
+                    "El karma está desactivado. Actívalo antes de iniciar otra partida."));
+                return;
+            }
+
+            var set = AccessTools.Method(typeof(KarmaManager), "SetKarmaServer", new[]{typeof(int)});
+            if (set == null)
+            {
+                Toast(Tr("\u041c\u0435\u0442\u043e\u0434 \u043a\u0430\u0440\u043c\u044b \u043d\u0435\u0434\u043e\u0441\u0442\u0443\u043f\u0435\u043d.", "Karma setter unavailable.", "M\u00e9todo de karma no disponible."));
+                return;
+            }
+            set.Invoke(manager, new object[]{level});
             Toast(Tr("Карма: " + manager.effectiveKarma, "Karma: " + manager.effectiveKarma, "Karma: " + manager.effectiveKarma));
+        }
+
+        private static void EnableKarmaForRun(KarmaManager manager)
+        {
+            if (!NetworkServer.active || Run.instance == null || manager == null || manager.IsKarmaEnabled()) return;
+            var flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+            var enabled = typeof(KarmaManager).GetProperty("NetworkisKarmaEnabled", flags);
+            var update = AccessTools.Method(typeof(KarmaManager), "UpdateEffectiveKarma");
+            var select = AccessTools.Method(typeof(KarmaManager), "SelectValidTriggers", new[]{typeof(Run)});
+            var discard = AccessTools.Method(typeof(KarmaManager), "DiscardAllTriggers");
+            if (enabled?.GetSetMethod(true) == null || update == null || select == null || discard == null)
+            {
+                Toast(Tr("\u041a\u0430\u0440\u043c\u0443 \u0432\u043a\u043b\u044e\u0447\u0438 \u0434\u043e \u0441\u0442\u0430\u0440\u0442\u0430.", "Enable karma in the lobby before the next run.", "Activa el karma en el vest\u00edbulo."));
+                return;
+            }
+            try
+            {
+                enabled.SetValue(manager,true,null);
+                discard.Invoke(manager,null);
+                select.Invoke(manager,new object[]{Run.instance});
+                update.Invoke(manager,null);
+                Toast(Tr("\u041a\u0430\u0440\u043c\u0430 \u0432\u043a\u043b\u044e\u0447\u0435\u043d\u0430 \u0434\u043b\u044f \u0442\u0435\u0441\u0442\u0430.", "Karma enabled for this test run.", "Karma activado para la prueba."));
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[RoRCheatPanel.Channel] Karma enable failed: " + ex.Message);
+                try { discard.Invoke(manager,null); enabled.SetValue(manager,false,null); update.Invoke(manager,null); } catch {}
+                Toast(Tr("\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u0432\u043a\u043b\u044e\u0447\u0438\u0442\u044c \u043a\u0430\u0440\u043c\u0443.", "Karma could not be enabled.", "No se pudo activar el karma."));
+            }
         }
 
         private static int ReadKarma()
@@ -119,8 +300,8 @@ namespace RoRCheatPanel.Channel
         private static int MaxKarma()
         {
             var manager = KarmaManager.instance;
-            var field = typeof(KarmaManager).GetField("maxKarma", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            if (manager != null && field != null && field.GetValue(manager) is int value && value > 0)
+            var field = typeof(KarmaManager).GetField("maxKarma", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            if (manager != null && field != null && field.GetValue(null) is int value && value > 0)
                 return value;
             return 8;
         }
@@ -200,12 +381,18 @@ namespace RoRCheatPanel.Channel
 
         public static void DrawChaos()
         {
-            var next = Toggle(_chaos, Tr("Хаос каждые 20 с", "Chaos every 20s", "Caos cada 20 s"));
+            GUILayout.BeginHorizontal();
+            var next = Toggle(_chaos, _chaos ? Tr("Стоп", "Stop", "Parar") : Tr("Старт", "Start", "Iniciar"), 100f);
             if (next != _chaos)
             {
                 _chaos = next;
                 _chaosAt = Time.unscaledTime + 20f;
             }
+            var remaining = Mathf.Max(0, Mathf.CeilToInt(_chaosAt - Time.unscaledTime));
+            GUILayout.Label(_chaos
+                ? Tr("Следующее: ", "Next in: ", "Siguiente: ") + remaining + " s"
+                : Tr("Выключено", "Off", "Desactivado"));
+            GUILayout.EndHorizontal();
 
             GUILayout.Label(Tr(
                 "Каждые 20 с у выбранных одно из: бафф, обмен инвентаря, обмен местами, смена тела, дождь предметов, дождь боссов или общая команда.",
@@ -213,18 +400,158 @@ namespace RoRCheatPanel.Channel
                 "Cada 20 s, a los elegidos les toca uno: un buff, un cambio de inventario, un cambio de lugar, un cambio de cuerpo, una lluvia de objetos, una lluvia de jefes o un equipo común."));
         }
 
+        private static IEnumerable<CodeInstruction> LabelGuestDrag(IEnumerable<CodeInstruction> instructions)
+        {
+            var code = new List<CodeInstruction>(instructions);
+            var wrap = AccessTools.Method(typeof(HostVanilla), nameof(PerUserNoclipLabel));
+            for (var i = 0; i < code.Count - 1; i++)
+            {
+                if (code[i].opcode != OpCodes.Ldstr || !Equals(code[i].operand, "admin_noclip")
+                    || !(code[i + 1].operand is MethodInfo method) || method.Name != "T"
+                    || method.DeclaringType?.FullName != "RoRCheatPanel.Loc" || method.ReturnType != typeof(string)
+                    || (code[i + 1].opcode != OpCodes.Call && code[i + 1].opcode != OpCodes.Callvirt))
+                    continue;
+                code.Insert(i + 2, new CodeInstruction(OpCodes.Ldarg_0));
+                code.Insert(i + 3, new CodeInstruction(OpCodes.Call, wrap));
+                break;
+            }
+            bool foundTeleport = false;
+            var goTo = AccessTools.Method(typeof(HostVanilla), nameof(DrawGoToUser));
+            for (var i = 0; i < code.Count; i++)
+            {
+                if (code[i].opcode == OpCodes.Ldstr && Equals(code[i].operand,"tp_to_me"))
+                    foundTeleport = true;
+                if (!foundTeleport || !(code[i].operand is MethodInfo end) ||
+                    end.DeclaringType != typeof(GUILayout) || end.Name != "EndHorizontal") continue;
+                var load = new CodeInstruction(OpCodes.Ldarg_0);
+                load.labels.AddRange(code[i].labels);
+                code[i].labels.Clear();
+                code.Insert(i++, load);
+                code.Insert(i, new CodeInstruction(OpCodes.Call, goTo));
+                break;
+            }
+            return code;
+        }
+
+        private static void DrawGoToUser(NetworkUser user)
+        {
+            var local = LocalUserManager.GetFirstLocalUser();
+            var own = local != null ? local.currentNetworkUser : null;
+            if (user == null || own == null || user == own) return;
+            var label = Tr("\u041a \u043d\u0435\u043c\u0443", "Go to", "Ir a");
+            var tip = Tr("\u0422\u0435\u043b\u0435\u043f\u043e\u0440\u0442 \u0445\u043e\u0441\u0442\u0430 \u043a \u044d\u0442\u043e\u043c\u0443 \u0438\u0433\u0440\u043e\u043a\u0443.", "Teleport the host to this player.", "Teletransporta al anfitri\u00f3n a este jugador.");
+            if (!GUILayout.Button(new GUIContent(label,tip), GUILayout.Width(86f),GUILayout.Height(26f))) return;
+            var util = Type.GetType("RoRCheatPanel.GameUtil, RoRCheatPanel");
+            util?.GetMethod("TeleportLocalToUser", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)?.Invoke(null,new object[]{user});
+        }
+
+
+
+        private static IEnumerable<CodeInstruction> TidyPlayerAdmin(IEnumerable<CodeInstruction> instructions)
+        {
+            var code = new List<CodeInstruction>(instructions);
+            bool suppress = false;
+            var hidden = AccessTools.Method(typeof(HostVanilla), nameof(SkipAdminButton));
+            RemoveChatRow(code);
+            for (var i = 0; i < code.Count; i++)
+            {
+                if (code[i].opcode == OpCodes.Ldstr)
+                {
+                    var key = code[i].operand as string;
+                    if (key == "admin_kick" || key == "admin_ban" || key == "admin_ach_sel_all") suppress = true;
+
+                }
+                if (!suppress || !(code[i].operand is MethodInfo method)) continue;
+                if (method.DeclaringType == typeof(GUILayout) && method.Name == "Button")
+                {
+                    var args = method.GetParameters();
+                    if (args.Length == 2 && args[0].ParameterType == typeof(string) && args[1].ParameterType == typeof(GUILayoutOption[]))
+                    {
+                        code[i].opcode = OpCodes.Call;
+                        code[i].operand = hidden;
+                    }
+                    suppress = false;
+                }
+            }
+            return code;
+        }
+
+        private static bool SkipAdminButton(string text, GUILayoutOption[] options) => false;
+
+        private static void RemoveChatRow(List<CodeInstruction> code)
+        {
+            int label = code.FindIndex(c => c.opcode == OpCodes.Ldstr && (c.operand as string) == "admin_say");
+            if (label < 0) return;
+            int begin = label - 1;
+            while (begin >= 0 && !(code[begin].operand is MethodInfo m && m.DeclaringType == typeof(GUILayout) && m.Name == "BeginHorizontal")) begin--;
+            int end = label + 1;
+            while (end < code.Count && !(code[end].operand is MethodInfo m && m.DeclaringType == typeof(GUILayout) && m.Name == "EndHorizontal")) end++;
+            if (begin < 1 || end >= code.Count || !(code[begin-1].operand is MethodInfo empty && empty.DeclaringType == typeof(Array) && empty.Name == "Empty")) return;
+            if (!code.GetRange(begin, end-begin+1).Exists(c => c.opcode == OpCodes.Ldstr && (c.operand as string) == "admin_say_btn")) return;
+            for (int i = begin-1; i <= end; i++)
+            {
+                code[i].opcode = OpCodes.Nop;
+                code[i].operand = null;
+            }
+        }
+
+        private static string GodLabel() => Tr("\u0411\u0435\u0441\u0441\u043c\u0435\u0440\u0442\u0438\u0435", "Godmode", "Invulnerable");
+        private static string NoclipLabel() => Tr("\u041f\u043e\u043b\u0451\u0442 (\u0445\u043e\u0441\u0442)", "Noclip (host)", "Vuelo (host)");
+        private static string DragLabel() => Tr("\u0422\u044f\u0433\u0430", "Host drag", "Arrastre");
+
+        private static void LocalizeToggleName(ref string label, ref float width)
+        {
+            if (label == "Godmode" || label == "God" || label == GodLabel())
+            {
+                label = GodLabel(); width = Mathf.Max(width, 132f);
+            }
+            else if (label == "Noclip" || label == NoclipLabel())
+            {
+                label = NoclipLabel(); width = Mathf.Max(width, 132f);
+            }
+            else if (label == DragLabel())
+                width = Mathf.Max(width, 132f);
+            else if (label == "Gold")
+            {
+                label = Tr("\u0417\u043e\u043b\u043e\u0442\u043e\u0439", "Gold", "Dorado"); width = Mathf.Max(width, 96f);
+            }
+            else if (label == "Bazaar")
+            {
+                label = Tr("\u0411\u0430\u0437\u0430\u0440", "Bazaar", "Bazar"); width = Mathf.Max(width, 96f);
+            }
+            else if (label == "Celestial")
+            {
+                label = Tr("\u041d\u0435\u0431\u0435\u0441\u043d\u044b\u0439", "Celestial", "Celestial"); width = Mathf.Max(width, 110f);
+            }
+            else if (label == "Hidden Realm")
+            {
+                label = Tr("\u0421\u043a\u0440\u044b\u0442\u044b\u0439 \u043c\u0438\u0440", "Hidden Realm", "Reino oculto"); width = Mathf.Max(width, 140f);
+            }
+        }
+
+        private static string PerUserNoclipLabel(string original, NetworkUser user)
+        {
+            var local = LocalUserManager.GetFirstLocalUser();
+            var net = local != null ? local.currentNetworkUser : null;
+            return user != null && net != null && user == net ? NoclipLabel() : DragLabel();
+        }
+
         private static void DrawNoclipNote()
         {
+            GuestFlight.DrawToggle();
             GUILayout.Label(Tr(
-                "Чужим игрокам noclip не передаётся: хост двигает их телепортом.",
-                "Other players do not receive noclip: the host moves them by teleport.",
-                "Los demás no reciben noclip: el anfitrión los mueve con teletransporte."));
+                "\u041f\u043e\u043b\u0451\u0442 (\u0445\u043e\u0441\u0442) \u2014 \u0442\u043e\u043b\u044c\u043a\u043e \u0434\u043b\u044f \u0445\u043e\u0441\u0442\u0430. \u0422\u044f\u0433\u0430 \u0432 \u0418\u0433\u0440\u043e\u043a\u0430\u0445 \u043f\u0435\u0440\u0435\u043c\u0435\u0449\u0430\u0435\u0442 \u0433\u043e\u0441\u0442\u044f \u043f\u043e\u0432\u0442\u043e\u0440\u043d\u044b\u043c\u0438 \u0442\u0435\u043b\u0435\u043f\u043e\u0440\u0442\u0430\u043c\u0438; \u0441\u0442\u043e\u043b\u043a\u043d\u043e\u0432\u0435\u043d\u0438\u044f \u0433\u043e\u0441\u0442\u044f \u043e\u0441\u0442\u0430\u044e\u0442\u0441\u044f.",
+                "Noclip (host) only affects the host. Host drag in Players uses repeated teleports; guest collision remains.",
+                "Vuelo (host) solo afecta al anfitri\u00f3n. Arrastre usa teletransportes; las colisiones del invitado siguen activas."));
         }
 
         private static void DrawTools()
         {
             DrawReviveAll();
-            DrawInventory();
+            _advancedInventory = Toggle(_advancedInventory,
+                Tr("Дополнительно: инвентарь", "Advanced: inventory", "Avanzado: inventario"), 215f);
+            if (_advancedInventory)
+                DrawInventory();
             DrawEnemies();
             DrawDebug();
         }

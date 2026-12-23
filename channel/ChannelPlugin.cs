@@ -20,10 +20,10 @@ namespace RoRCheatPanel.Channel
     {
         public const string PluginGuid = "com.rorcheatpanel.channel";
         public const string PluginName = "RoR Cheat Panel Channel";
-        public const string PluginVersion = "1.0.56";
+        public const string PluginVersion = "1.0.57";
         public const string YoutubeUrl = "https://www.youtube.com/@Silans";
         public const string SiteUrl = "https://ror-cheat-panel.netlify.app";
-        public const string ShownVersion = "1.1";
+        public const string ShownVersion = "1.2";
 
         private const int FlattenFrames = 24;
 
@@ -73,7 +73,11 @@ namespace RoRCheatPanel.Channel
         private static FieldInfo _toastField;
         private static FieldInfo _toastUntilField;
         private static Type _themeType;
-        private static readonly List<HealthComponent> GodApplied = new List<HealthComponent>();
+        private static readonly Dictionary<HealthComponent, NetworkUser> GodApplied = new Dictionary<HealthComponent, NetworkUser>();
+        private static readonly HashSet<HealthComponent> GodTargets = new HashSet<HealthComponent>();
+        private static readonly List<HealthComponent> GodStale = new List<HealthComponent>();
+        private static readonly MethodInfo GodTargetMethod = AccessTools.Method(Type.GetType("RoRCheatPanel.GameUtil, RoRCheatPanel"), "Targets");
+        private static readonly MethodInfo GodAdminMethod = AccessTools.Method(Type.GetType("RoRCheatPanel.PlayerAdmin, RoRCheatPanel"), "IsGod");
         private static bool _godWasOn;
         private static float _lastDistance = 8f;
         private static bool _distanceInit;
@@ -95,6 +99,7 @@ namespace RoRCheatPanel.Channel
             Safe("opacity", BindPanelOpacity);
             Safe("spawn", () => MonsterSpawn.Install(harmony));
             Safe("about", () => PatchAboutTab(harmony));
+            Safe("theme portraits", () => ThemePortraits.Install(harmony));
             Safe("extras", () => FunExtras.Install(harmony));
             Safe("survivors", () => SurvivorGrid.Install(harmony));
             Safe("tips", () => ButtonTips.Install(harmony));
@@ -105,8 +110,11 @@ namespace RoRCheatPanel.Channel
             Safe("noclip", () => RemoteNoclip.Install(harmony));
             Safe("cloak", () => EnemyCloak.Install(harmony, Config));
             Safe("lists", () => ListFavorites.Install(harmony));
+            Safe("character persistence", () => CharacterPersistence.Install(harmony));
             Safe("artifacts", () => IconWarmup.Install(harmony));
             Safe("host", () => HostVanilla.Install(harmony));
+            Safe("effect notifications", () => EffectNotifications.Install(harmony));
+            Safe("local visual effects", () => LocalVisualEffects.Install(harmony));
             Safe("drunk", () => PatchDrunkRemoval(harmony));
             Safe("fun", () => PatchFunTab(harmony));
             Safe("window", () => PatchWindowAlpha(harmony));
@@ -161,37 +169,54 @@ namespace RoRCheatPanel.Channel
 
         private static bool ApplyGodModePrefix()
         {
-            var on = ReadBool(GodModeField);
-            if (on)
+            if (!ReadBool(GodModeField) || !NetworkServer.active)
             {
-                _godWasOn = true;
-                var body = LocalBody();
-                var health = body != null ? body.healthComponent : null;
-                if (health != null)
-                {
-                    health.godMode = true;
-                    if (!GodApplied.Contains(health))
-                        GodApplied.Add(health);
-                }
-
+                if (_godWasOn || GodApplied.Count > 0)
+                    ClearAppliedGodMode();
                 return false;
             }
 
-            if (_godWasOn || GodApplied.Count > 0)
-                ClearAppliedGodMode();
+            _godWasOn = true;
+            GodTargets.Clear();
+            var users = GodTargetMethod?.Invoke(null, null) as IEnumerable<NetworkUser>;
+            if (users != null)
+            {
+                foreach (var user in users)
+                {
+                    var body = user != null ? user.GetCurrentBody() : null;
+                    var health = body != null ? body.healthComponent : null;
+                    if (health == null || !GodTargets.Add(health)) continue;
+                    if (!health.godMode)
+                    {
+                        GodApplied[health] = user;
+                        health.godMode = true;
+                    }
+                }
+            }
+            GodStale.Clear();
+            foreach (var pair in GodApplied)
+                if (pair.Key == null || !GodTargets.Contains(pair.Key)) GodStale.Add(pair.Key);
+            foreach (var health in GodStale)
+            {
+                RestoreGodHealth(health, GodApplied[health]);
+                GodApplied.Remove(health);
+            }
             return false;
+        }
+
+        private static void RestoreGodHealth(HealthComponent health, NetworkUser user)
+        {
+            if (health == null) return;
+            var admin = user != null && GodAdminMethod?.Invoke(null, new object[] { user }) is bool enabled && enabled;
+            if (!admin) health.godMode = false;
         }
 
         private static void ClearAppliedGodMode()
         {
-            for (var i = 0; i < GodApplied.Count; i++)
-            {
-                var health = GodApplied[i];
-                if (health != null)
-                    health.godMode = false;
-            }
-
+            foreach (var pair in GodApplied) RestoreGodHealth(pair.Key, pair.Value);
             GodApplied.Clear();
+            GodTargets.Clear();
+            GodStale.Clear();
             _godWasOn = false;
         }
 
@@ -232,6 +257,9 @@ namespace RoRCheatPanel.Channel
 
         private static void DrawThemedToast()
         {
+            if (Event.current == null || Event.current.type != EventType.Repaint)
+                return;
+
             var text = _toastField != null ? _toastField.GetValue(null) as string : null;
             var until = _toastUntilField != null && _toastUntilField.GetValue(null) is float value ? value : 0f;
             if (string.IsNullOrEmpty(text) || Time.realtimeSinceStartup > until)
@@ -251,7 +279,7 @@ namespace RoRCheatPanel.Channel
 
             var accent = ThemeColor("Accent", new Color(0.38f, 0.58f, 0.88f));
             var window = ThemeColor("Window", new Color(0.12f, 0.14f, 0.2f, 0.97f));
-            window.a = 0.92f * alpha;
+            window.a = 0.82f * alpha;
             accent.a = alpha;
 
             var titleStyle = new GUIStyle(GUI.skin.label)
@@ -260,7 +288,7 @@ namespace RoRCheatPanel.Channel
                 fontStyle = FontStyle.Bold,
                 fontSize = 16,
                 wordWrap = false,
-                clipping = TextClipping.Overflow,
+                clipping = TextClipping.Clip,
                 font = _toastFont
             };
             titleStyle.normal.textColor = new Color(
@@ -276,31 +304,43 @@ namespace RoRCheatPanel.Channel
             };
             subStyle.normal.textColor = new Color(0.92f, 0.93f, 0.96f, 0.88f * alpha);
 
-            var titleSize = titleStyle.CalcSize(new GUIContent(title));
-            var subSize = string.IsNullOrEmpty(subtitle) ? Vector2.zero : subStyle.CalcSize(new GUIContent(subtitle));
-            var width = Mathf.Clamp(Mathf.Max(titleSize.x, subSize.x) + 44f, 260f, Screen.width - 48f);
-            var height = 18f + titleSize.y + (string.IsNullOrEmpty(subtitle) ? 0f : subSize.y + 2f);
+            const float horizontalPadding = 13f;
+            const float verticalPadding = 7f;
+            const float lineGap = 2f;
+            var titleContent = new GUIContent(title);
+            var hasSubtitle = !string.IsNullOrEmpty(subtitle);
+            var subContent = hasSubtitle ? new GUIContent(subtitle) : GUIContent.none;
+            var naturalWidth = Mathf.Max(titleStyle.CalcSize(titleContent).x,
+                hasSubtitle ? subStyle.CalcSize(subContent).x : 0f);
+            var maxWidth = Mathf.Min(520f, Screen.width - 24f);
+            if (maxWidth <= horizontalPadding * 2f || Screen.height < 40)
+                return;
+            var width = Mathf.Min(maxWidth, Mathf.Ceil(naturalWidth) + horizontalPadding * 2f);
+            var textWidth = width - horizontalPadding * 2f;
+            titleStyle.wordWrap = subStyle.wordWrap = true;
+            var titleHeight = titleStyle.CalcHeight(titleContent, textWidth);
+            var subtitleHeight = hasSubtitle ? subStyle.CalcHeight(subContent, textWidth) : 0f;
+            var height = Mathf.Min(Screen.height - 24f,
+                verticalPadding * 2f + titleHeight + (hasSubtitle ? lineGap + subtitleHeight : 0f));
             var x = (Screen.width - width) * 0.5f;
-            var y = 14f;
-
+            const float y = 12f;
             var pixel = Pixel();
             var old = GUI.color;
-            GUI.color = new Color(0f, 0f, 0f, 0.35f * alpha);
-            GUI.DrawTexture(new Rect(x + 3f, y + 4f, width, height), pixel);
-            GUI.color = new Color(accent.r, accent.g, accent.b, 0.95f * alpha);
-            GUI.DrawTexture(new Rect(x - 2f, y - 2f, width + 4f, height + 4f), pixel);
             GUI.color = window;
             GUI.DrawTexture(new Rect(x, y, width, height), pixel);
-            GUI.color = accent;
-            GUI.DrawTexture(new Rect(x, y, 4f, height), pixel);
-            GUI.DrawTexture(new Rect(x + width - 4f, y, 4f, height), pixel);
-            GUI.DrawTexture(new Rect(x, y + height - 3f, width, 3f), pixel);
+            GUI.color = new Color(accent.r, accent.g, accent.b, 0.58f * alpha);
+            GUI.DrawTexture(new Rect(x + 3f, y + 4f, 2f, height - 8f), pixel);
             GUI.color = old;
 
-            var titleRect = new Rect(x + 14f, y + 8f, width - 28f, titleSize.y);
-            GUI.Label(titleRect, title, titleStyle);
-            if (!string.IsNullOrEmpty(subtitle))
-                GUI.Label(new Rect(x + 14f, titleRect.yMax + 1f, width - 28f, subSize.y), subtitle, subStyle);
+            var usableHeight = Mathf.Max(0f, height - verticalPadding * 2f);
+            var titleRect = new Rect(x + horizontalPadding, y + verticalPadding, textWidth,
+                Mathf.Min(titleHeight, usableHeight));
+            GUI.Label(titleRect, titleContent, titleStyle);
+            var subAvailable = usableHeight - titleRect.height - lineGap;
+            if (hasSubtitle && subAvailable > 0f)
+                GUI.Label(new Rect(titleRect.x, titleRect.yMax + lineGap, textWidth,
+                    Mathf.Min(subtitleHeight, subAvailable)), subContent, subStyle);
+
         }
 
         private static void SplitToast(string text, out string title, out string subtitle)
@@ -699,10 +739,26 @@ namespace RoRCheatPanel.Channel
             FlattenLocal();
         }
 
+        internal static void SetFirstPerson(bool enabled)
+        {
+            FirstPerson = enabled;
+            DistanceDriven = false;
+            _haveFpRot = false;
+            _stockDistanceCleared = true;
+            AcceptDistance(0f);
+            _seatFrames = 0;
+            if (enabled)
+            {
+                SeatFirstPerson(false);
+                SnapCameraToBody();
+            }
+        }
+
         private static void AfterRestoreCamera()
         {
             FirstPerson = false;
             DistanceDriven = false;
+            _haveFpRot = false;
             _stockDistanceCleared = true;
             AcceptDistance(0f);
             if (FovField != null)
@@ -717,6 +773,7 @@ namespace RoRCheatPanel.Channel
             RepairStopwatch();
             EnemyCloak.Tick();
             HostVanilla.Tick();
+            GuestFlight.Tick();
         }
 
         private static void RepairTimeScale()

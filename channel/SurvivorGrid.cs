@@ -8,6 +8,9 @@ namespace RoRCheatPanel.Channel
     internal static class SurvivorGrid
     {
         private static GUIStyle _card;
+        private static readonly ListFavorites.InventoryPages SurvivorPages = new ListFavorites.InventoryPages();
+        private static readonly System.Collections.Generic.List<SurvivorDef> Listed =
+            new System.Collections.Generic.List<SurvivorDef>();
 
         public static void Install(HarmonyLib.Harmony harmony)
         {
@@ -31,31 +34,29 @@ namespace RoRCheatPanel.Channel
             helpers?.GetMethod("DrawPlayerPicker", BindingFlags.Public | BindingFlags.Static)?.Invoke(null, null);
 
             EnsureStyle();
-            GUILayout.BeginHorizontal();
-            var count = 0;
+            Listed.Clear();
             var defs = SurvivorCatalog.allSurvivorDefs;
             if (defs != null)
-            {
                 foreach (var survivor in defs)
+                    if (survivor != null && !survivor.hidden)
+                        Listed.Add(survivor);
+            ListFavorites.PageRange(Listed.Count, 24, SurvivorPages, null, out var start, out var end);
+            GUILayout.BeginHorizontal();
+            for (var i = start; i < end; i++)
+            {
+                var survivor = Listed[i];
+                var content = new GUIContent(Display(survivor), Portrait(survivor), Describe(survivor));
+                if (GUILayout.Button(content, _card, GUILayout.Width(86f), GUILayout.Height(68f)))
+                    Transform(survivor);
+                if ((i - start + 1) % 8 == 0)
                 {
-                    if (survivor == null || survivor.hidden)
-                        continue;
-                    var name = Display(survivor);
-                    var tip = Describe(survivor);
-                    var icon = Portrait(survivor);
-                    var content = new GUIContent(name, icon, tip);
-                    if (GUILayout.Button(content, _card, GUILayout.Width(86f), GUILayout.Height(68f)))
-                        Transform(survivor);
-                    count++;
-                    if (count % 8 == 0)
-                    {
-                        GUILayout.EndHorizontal();
-                        GUILayout.BeginHorizontal();
-                    }
+                    GUILayout.EndHorizontal();
+                    GUILayout.BeginHorizontal();
                 }
             }
 
             GUILayout.EndHorizontal();
+
             return false;
         }
 

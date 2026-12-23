@@ -38,10 +38,17 @@
 - `tests` — проверки канала
 - `scripts/sync-github.ps1` — отправка текущей рабочей копии на GitHub
 
-Основная DLL панели остаётся 3.6.3. Новые правки живут в `RoRCheatPanel.Channel.dll`. В окне панели отображается версия **1.1**.
+Основная DLL панели остаётся 3.6.3. Новые правки живут в `RoRCheatPanel.Channel.dll`. В окне панели отображается версия **1.2**.
 
 ## Как репозиторий остаётся актуальным
 
 После правок в этой папке скрипт `scripts/sync-github.ps1` коммитит изменения и пушит их в этот репозиторий. В Cursor тот же скрипт запускается в конце сессии агента, поэтому правки, сделанные вместе с агентом, тоже попадают на GitHub. Сайт https://ror-cheat-panel.netlify.app обновляется вместе с этим репозиторием: там лежит сборка для скачивания и форма обратной связи.
 
-Отдельный пакет для каталога модов Thunderstore собирается из `thunderstore/` и не включает файлы BepInEx. Готовый архив для загрузки: `RoRCheatPanel-1.1-thunderstore.zip`. Он зависит от `bbepis-BepInExPack`.
+Отдельный пакет для каталога модов Thunderstore собирается из `thunderstore/` и не включает файлы BepInEx. Готовый архив для загрузки: `RoRCheatPanel-1.2.0-thunderstore.zip`. Он зависит от `bbepis-BepInExPack`.
+
+## 1.2.0 beta
+
+- NPC item catalog and shared named loadouts; spawn at the crosshair.
+- Four-row card pagination, larger stage previews, clearer active artifact icons, RU/EN/ES UI improvements.
+- Private host/co-op tools: per-player flight uses the native jetpack; real noclip and camera remain local. Some guest effects still require multiplayer verification.
+- Tested startup against Risk of Rain 2 1.5.1.1; not a claim of full DLC or co-op compatibility.

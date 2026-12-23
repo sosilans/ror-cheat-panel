@@ -15,6 +15,10 @@ namespace RoRCheatPanel.Channel
 
         public static void Install(Harmony harmony)
         {
+            var loc = Type.GetType("RoRCheatPanel.Loc, RoRCheatPanel");
+            var gameCode = loc?.GetProperty("GameCode", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)?.GetGetMethod(true);
+            if (gameCode != null)
+                harmony.Patch(gameCode, postfix: new HarmonyMethod(typeof(PanelFixes), nameof(ExactGameCode)));
             var lang = Type.GetType("RoRCheatPanel.GameUtil, RoRCheatPanel")
                 ?.GetMethod("Lang", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
             if (lang != null)
@@ -56,30 +60,27 @@ namespace RoRCheatPanel.Channel
                 harmony.Patch(tooltip, prefix: new HarmonyMethod(typeof(PanelFixes), nameof(SkipClippedTooltip)));
         }
 
+        private static void ExactGameCode(ref string __result)
+        {
+            var codes=LanguageCodes();
+            if(codes.Length>0) __result=codes[0];
+        }
+
         public static void FixLang(string token, ref string __result)
         {
-            if (string.IsNullOrEmpty(token) || (!string.IsNullOrEmpty(__result) && __result != token))
-                return;
+            if (string.IsNullOrEmpty(token)) return;
+            // The vanilla GetString fallback can return the game's current language.
+            // Resolve the panel's precise installed locale even when the original returned a non-token.
             foreach (var code in LanguageCodes())
             {
-                string text;
-                try
-                {
-                    text = Language.GetString(token, code);
-                }
-                catch
-                {
-                    continue;
-                }
-
-                if (string.IsNullOrEmpty(text) || text == token)
-                    continue;
-                __result = text;
+                string value;
+                try { value = Language.GetString(token, code); }
+                catch { continue; }
+                if (string.IsNullOrEmpty(value) || value == token) continue;
+                __result = System.Text.RegularExpressions.Regex.Replace(value,"<[^>]*>","").Trim();
                 return;
             }
-
-            if (string.IsNullOrEmpty(__result) || __result == token)
-                __result = PrettyToken(token);
+            __result = PrettyToken(token);
         }
 
         private static string PrettyToken(string token)
@@ -156,7 +157,7 @@ namespace RoRCheatPanel.Channel
                 return new[] { "en" };
             if (lang == "Es")
                 return new[] { "es-ES", "es-419", "en" };
-            return new[] { "RU", "en" };
+            return new[] { "RU", "ru", "en" };
         }
 
         public static bool SelectionIncludesOthers()

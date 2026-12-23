@@ -10,10 +10,8 @@ namespace RoRCheatPanel.Channel
     {
         internal static bool OwnsFun = true;
 
-        private static int _frame = -1;
         private static Vector2 _scroll;
         private static float _scrollHeight = 420f;
-        private static readonly HashSet<string> Seen = new HashSet<string>();
         private static bool _teams;
         private static string _nick = "БОСС";
 
@@ -95,7 +93,7 @@ namespace RoRCheatPanel.Channel
 
         private static bool Drop(string text)
         {
-            return MenuFilter.Drop(text, Time.frameCount, ref _frame, Seen);
+            return MenuFilter.Drop(text);
         }
 
         private static bool DrawFun()
@@ -104,14 +102,14 @@ namespace RoRCheatPanel.Channel
             Call("RoRCheatPanel.UI.UiHelpers", "DrawPlayerPicker");
             GUILayout.Label(L("fun_help"));
 
-            Box(Tr("Камера", "Camera", "Cámara"), () =>
+            Box(Tr("\u041a\u0430\u043c\u0435\u0440\u0430 (\u0442\u043e\u043b\u044c\u043a\u043e \u043b\u043e\u043a\u0430\u043b\u044c\u043d\u043e)", "Camera (local only)", "C\u00e1mara (solo local)"), () =>
             {
                 GUILayout.BeginHorizontal();
                 var face = ChannelPlugin.FirstPerson
                     ? Tr("От первого лица: вкл", "First person: on", "Primera persona: sí")
                     : Tr("От первого лица", "First person", "Primera persona");
                 if (GUILayout.Button(face, GUILayout.Width(180f), GUILayout.Height(28f)))
-                    ChannelPlugin.FirstPerson = !ChannelPlugin.FirstPerson;
+                    ChannelPlugin.SetFirstPerson(!ChannelPlugin.FirstPerson);
                 Toggle("fun_disco", "Disco", 150f);
                 if (GUILayout.Button(L("fun_cam_reset"), GUILayout.Width(190f), GUILayout.Height(28f)))
                     Call("RoRCheatPanel.CheatRuntime", "RestoreCamera");
@@ -122,6 +120,7 @@ namespace RoRCheatPanel.Channel
 
             Box(Tr("Тело", "Body", "Cuerpo"), () =>
             {
+                GUILayout.Label(Tr("Локальный масштаб (только у тебя)", "Local scale (your view only)", "Escala local (solo tú)"));
                 GUILayout.BeginHorizontal();
                 ScaleButton("fun_tiny", 0.35f);
                 ScaleButton("fun_normal", 1f);
@@ -137,10 +136,11 @@ namespace RoRCheatPanel.Channel
                     "Другие игроки этот ползунок не видят.",
                     "Other players do not see this slider.",
                     "Los demás no ven este control."));
+                GUILayout.Label(Tr("Замена тела (видна всем)", "Body swap (visible to everyone)", "Cambiar cuerpo (visible para todos)"));
                 GUILayout.BeginHorizontal();
-                if (GUILayout.Button(Tr("Большое тело", "Large body", "Cuerpo grande"), GUILayout.Height(28f)))
+                if (GUILayout.Button(Tr("\u041a\u0440\u0443\u043f\u043d\u044b\u0439 \u043c\u043e\u0431", "Large creature", "Criatura grande"), GUILayout.Height(28f)))
                     HostVanilla.LargeBody();
-                if (GUILayout.Button(Tr("Маленькое тело", "Small body", "Cuerpo pequeño"), GUILayout.Height(28f)))
+                if (GUILayout.Button(Tr("\u041c\u0435\u043b\u043a\u0438\u0439 \u043c\u043e\u0431", "Small creature", "Criatura peque\u00f1a"), GUILayout.Height(28f)))
                     HostVanilla.SmallBody();
                 if (GUILayout.Button(Tr("Вернуть выжившего", "Restore survivor", "Volver al superviviente"), GUILayout.Height(28f)))
                     HostVanilla.RestoreSurvivor();
@@ -149,28 +149,40 @@ namespace RoRCheatPanel.Channel
                     "Эти кнопки меняют тело через игру, поэтому их видят все.",
                     "These buttons change the body through the game, so everyone sees them.",
                     "Estos botones cambian el cuerpo por el juego, así que todos los ven."));
-                Toggle("fun_lowgrav", "LowGravity", 200f);
+                var low = ReadBool("LowGravity");
+                var nextLow = ToggleButton(Tr("\u041d\u0438\u0437\u043a\u0430\u044f \u0433\u0440\u0430\u0432\u0438\u0442\u0430\u0446\u0438\u044f (\u0445\u043e\u0441\u0442)", "Low gravity (host)", "Gravedad baja (host)"), low, 260f);
+                if (nextLow != low) Write("LowGravity", nextLow);
             });
 
             Box(Tr("Хаос", "Chaos", "Caos"), () =>
             {
+                GUILayout.Label(Tr("Лут и погода", "Loot and weather", "Botín y clima"));
                 GUILayout.BeginHorizontal();
                 Act("fun_rand_item", "GiveRandomItem", 1);
                 Act("fun_rand_item10", "GiveRandomItem", 10);
                 Act("fun_rand_equip", "GiveRandomEquipment");
-                Act("fun_rand_survivor", "RandomSurvivor");
                 GUILayout.EndHorizontal();
                 GUILayout.BeginHorizontal();
                 Act("fun_rain", "RainPickups", 24);
                 Act("fun_chests", "RainChests", 10);
                 Act("fun_gold", "GoldExplosion");
-                Act("fun_yeet_btn", "LaunchUp", 55f);
+                GUILayout.EndHorizontal();
+                GUILayout.Space(8f);
+                GUILayout.Label(Tr("Игроки и движение", "Players and movement", "Jugadores y movimiento"));
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button(Tr("Лёгкий подброс", "Light launch", "Salto suave"), GUILayout.Height(28f)))
+                    Call("RoRCheatPanel.GameUtil", "LaunchUp", 28f);
+                if (GUILayout.Button(Tr("Высокий подброс", "High launch", "Salto alto"), GUILayout.Height(28f)))
+                    Call("RoRCheatPanel.GameUtil", "LaunchUp", 55f);
+                Act("fun_kick", "FunnyKick", false);
                 GUILayout.EndHorizontal();
                 GUILayout.BeginHorizontal();
-                Act("fun_kick", "FunnyKick", false);
+                Act("fun_rand_survivor", "RandomSurvivor");
                 Act("fun_artifact", "ToggleRandomArtifact");
                 Act("fun_boss", "BecomeBoss");
                 GUILayout.EndHorizontal();
+                GUILayout.Space(8f);
+                GUILayout.Label(Tr("По таймеру", "Timed actions", "Acciones programadas"));
                 HostVanilla.DrawChaos();
                 FunExtras.DrawExtras();
             });
@@ -181,18 +193,12 @@ namespace RoRCheatPanel.Channel
                 _nick = GUILayout.TextField(_nick ?? "", GUILayout.MinWidth(180f), GUILayout.Height(24f));
                 if (GUILayout.Button(L("fun_nick_set"), GUILayout.Width(140f), GUILayout.Height(28f)))
                     Call("RoRCheatPanel.GameUtil", "SetPlayerNick", _nick);
-                if (GUILayout.Button(L("fun_nick_boss"), GUILayout.Width(70f), GUILayout.Height(28f)))
-                {
-                    _nick = L("fun_nick_boss");
-                    Call("RoRCheatPanel.GameUtil", "SetPlayerNick", _nick);
-                }
-
-                if (GUILayout.Button(L("fun_nick_moon"), GUILayout.Width(120f), GUILayout.Height(28f)))
-                {
-                    _nick = L("fun_nick_moon");
-                    Call("RoRCheatPanel.GameUtil", "SetPlayerNick", _nick);
-                }
-
+                GUILayout.EndHorizontal();
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Goofy", GUILayout.Width(90f), GUILayout.Height(26f)))
+                    _nick = "Goofy";
+                if (GUILayout.Button("Господин Нормис", GUILayout.Width(150f), GUILayout.Height(26f)))
+                    _nick = "Господин Нормис";
                 GUILayout.EndHorizontal();
             });
 

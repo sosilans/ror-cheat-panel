@@ -134,7 +134,21 @@ namespace RoRCheatPanel.Channel
 
         public static void AfterLoc(string key, ref string __result)
         {
-            if (key == "hover_hint")
+            if (key == "god_on") __result = Tr("\u0411\u0435\u0441\u0441\u043c\u0435\u0440\u0442\u0438\u0435: \u0432\u043a\u043b.", "Godmode: on", "Invulnerable: s\u00ed");
+            else if (key == "god_off") __result = Tr("\u0411\u0435\u0441\u0441\u043c\u0435\u0440\u0442\u0438\u0435: \u0432\u044b\u043a\u043b.", "Godmode: off", "Invulnerable: no");
+            else if (key == "noclip_on") __result = Tr("\u041f\u043e\u043b\u0451\u0442 \u0445\u043e\u0441\u0442\u0430: \u0432\u043a\u043b.", "Noclip: on", "Vuelo: s\u00ed");
+            else if (key == "noclip_off") __result = Tr("\u041f\u043e\u043b\u0451\u0442 \u0445\u043e\u0441\u0442\u0430: \u0432\u044b\u043a\u043b.", "Noclip: off", "Vuelo: no");
+            else if (key == "dot_inf_skills_on") __result = Tr("\u0411\u0435\u0441\u043a. \u0441\u043a\u0438\u043b\u043b\u044b: \u0432\u043a\u043b.", "Infinite skills: on", "Habilidades infinitas: s\u00ed");
+            else if (key == "dot_inf_skills_off") __result = Tr("\u0411\u0435\u0441\u043a. \u0441\u043a\u0438\u043b\u043b\u044b: \u0432\u044b\u043a\u043b.", "Infinite skills: off", "Habilidades infinitas: no");
+            else if (key == "dot_inf_equip_on") __result = Tr("\u0411\u0435\u0441\u043a. \u0441\u043d\u0430\u0440\u044f\u0436\u0435\u043d\u0438\u0435: \u0432\u043a\u043b.", "Infinite equipment: on", "Equipo infinito: s\u00ed");
+            else if (key == "dot_inf_equip_off") __result = Tr("\u0411\u0435\u0441\u043a. \u0441\u043d\u0430\u0440\u044f\u0436\u0435\u043d\u0438\u0435: \u0432\u044b\u043a\u043b.", "Infinite equipment: off", "Equipo infinito: no");
+            else if (key == "admin_ach_hint")
+                __result = Tr("\u0410\u0447\u0438\u0432\u043a\u0438 \u0432\u044b\u0434\u0430\u044e\u0442\u0441\u044f \u0442\u043e\u043b\u044c\u043a\u043e \u0442\u0432\u043e\u0435\u043c\u0443 \u043f\u0440\u043e\u0444\u0438\u043b\u044e.", "Achievements are granted only to your local profile.", "Los logros solo se conceden a tu perfil local.");
+            else if (key == "admin_say")
+                __result = Tr("\u0427\u0430\u0442 \u0445\u043e\u0441\u0442\u0430", "Host chat", "Chat anfitri\u00f3n");
+            else if (key == "admin_say_btn")
+                __result = Tr("\u041e\u0442\u043f\u0440\u0430\u0432\u0438\u0442\u044c", "Send", "Enviar");
+            else if (key == "hover_hint")
             {
                 __result = Tr(
                     "Наведи курсор на кнопку, предмет или артефакт — всплывёт, что это делает.",
@@ -154,8 +168,38 @@ namespace RoRCheatPanel.Channel
         {
             if (string.IsNullOrEmpty(label))
                 return null;
-            Tips.TryGetValue(Lang() + "\n" + label, out var tip);
-            return tip;
+            var original = label;
+            var lang = Lang();
+            if (label == "\u0420\u0435\u043f\u043b\u0438\u043a\u0430" || label == "Roleplay" || label == "Broma")
+                return Tr("\u0428\u0443\u0442\u043e\u0447\u043d\u0430\u044f \u0440\u0435\u043f\u043b\u0438\u043a\u0430 \u0437\u0430 \u0432\u044b\u0431\u0440\u0430\u043d\u043d\u043e\u0433\u043e \u0438\u0433\u0440\u043e\u043a\u0430 \u0441 \u043f\u043e\u0434\u043f\u0438\u0441\u044c\u044e \u0445\u043e\u0441\u0442\u0430.", "Send a clearly labelled joke as the selected player, from the host.", "Env\u00eda una broma del anfitri\u00f3n con el nombre del jugador.");
+            if (label == "\u041d\u0438\u0437\u043a\u0430\u044f \u0433\u0440\u0430\u0432\u0438\u0442\u0430\u0446\u0438\u044f (\u0445\u043e\u0441\u0442)" || label == "Low gravity (host)" || label == "Gravedad baja (host)")
+                return Tr("\u0423\u043c\u0435\u043d\u044c\u0448\u0430\u0435\u0442 \u0433\u0440\u0430\u0432\u0438\u0442\u0430\u0446\u0438\u044e \u0442\u043e\u043b\u044c\u043a\u043e \u0443 \u0445\u043e\u0441\u0442\u0430.", "Reduce gravity only for the host.", "Reduce la gravedad solo del anfitri\u00f3n.");
+            if (label == "\u041a\u0440\u0443\u043f\u043d\u044b\u0439 \u043c\u043e\u0431" || label == "Large creature" || label == "Criatura grande")
+                return Tr("\u0421\u043c\u0435\u043d\u0430 \u043d\u0430 \u043a\u0440\u0443\u043f\u043d\u043e\u0433\u043e \u043c\u043e\u0431\u0430, \u0430 \u043d\u0435 \u043c\u0430\u0441\u0448\u0442\u0430\u0431 \u043f\u0440\u0435\u0436\u043d\u0435\u0433\u043e \u0442\u0435\u043b\u0430.", "Change into a large creature, not just a scaled model.", "Convierte al jugador en una criatura grande; no cambia solo la escala.");
+            if (label == "\u041c\u0435\u043b\u043a\u0438\u0439 \u043c\u043e\u0431" || label == "Small creature" || label == "Criatura peque\u00f1a")
+                return Tr("\u0421\u043c\u0435\u043d\u0430 \u043d\u0430 \u043c\u0435\u043b\u043a\u043e\u0433\u043e \u043c\u043e\u0431\u0430, \u0430 \u043d\u0435 \u043c\u0430\u0441\u0448\u0442\u0430\u0431 \u043f\u0440\u0435\u0436\u043d\u0435\u0433\u043e \u0442\u0435\u043b\u0430.", "Change into a small creature, not just a scaled model.", "Convierte al jugador en una criatura peque\u00f1a; no cambia solo la escala.");
+            if (label == "\u0412\u043a\u043b\u044e\u0447\u0438\u0442\u044c \u043a\u0430\u0440\u043c\u0443 (\u0442\u0435\u0441\u0442)" || label == "Enable karma (test)" || label == "Activar karma (prueba)")
+                return Tr("\u042d\u043a\u0441\u043f\u0435\u0440\u0438\u043c\u0435\u043d\u0442\u0430\u043b\u044c\u043d\u043e \u0432\u043a\u043b\u044e\u0447\u0430\u0435\u0442 \u043a\u0430\u0440\u043c\u0443 \u0432 \u0442\u0435\u043a\u0443\u0449\u0435\u043c \u0440\u0430\u043d\u0435.", "Experimentally enable karma in this run.", "Activa experimentalmente el karma en esta partida.");
+            if(label=="+" || label=="-")
+                return label=="+"?Tr("\u0423\u0432\u0435\u043b\u0438\u0447\u0438\u0442\u044c", "Increase value", "Aumentar"):Tr("\u0423\u043c\u0435\u043d\u044c\u0448\u0438\u0442\u044c", "Decrease value", "Disminuir");
+            if (label == "\u0422\u044f\u0433\u0430" || label == "Host drag" || label == "Arrastre")
+                return Tr("\u0425\u043e\u0441\u0442 \u043f\u043e\u0434\u0442\u044f\u0433\u0438\u0432\u0430\u0435\u0442 \u0433\u043e\u0441\u0442\u044f; \u0441\u0442\u043e\u043b\u043a\u043d\u043e\u0432\u0435\u043d\u0438\u044f \u043e\u0441\u0442\u0430\u044e\u0442\u0441\u044f.", "Host pulls the guest; collision stays enabled.", "El anfitri\u00f3n arrastra al invitado; las colisiones siguen activas.");
+            if (label == "\u041f\u043e\u043b\u0451\u0442 (\u0445\u043e\u0441\u0442)" || label == "Noclip (host)" || label == "Vuelo (host)")
+                return Tr("\u041f\u043e\u043b\u0451\u0442 \u0445\u043e\u0441\u0442\u0430: WASD, Space \u0432\u0432\u0435\u0440\u0445, Q \u0432\u043d\u0438\u0437, Shift \u0431\u044b\u0441\u0442\u0440\u0435\u0435.", "Host only: WASD, Space up, Q down, Shift faster.", "Solo anfitri\u00f3n: WASD, Space arriba, Q abajo, Shift m\u00e1s r\u00e1pido.");
+            switch (label)
+            {
+                case "\u0411\u0435\u0441\u0441\u043c\u0435\u0440\u0442\u0438\u0435":
+                case "Invulnerable": label = "Godmode"; break;
+                case "\u0417\u043e\u043b\u043e\u0442\u043e\u0439":
+                case "Dorado": label = "Gold"; break;
+                case "\u0411\u0430\u0437\u0430\u0440":
+                case "Bazar": label = "Bazaar"; break;
+                case "\u041d\u0435\u0431\u0435\u0441\u043d\u044b\u0439": label = "Celestial"; break;
+                case "\u0421\u043a\u0440\u044b\u0442\u044b\u0439 \u043c\u0438\u0440":
+                case "Reino oculto": label = "Hidden Realm"; break;
+            }
+            Tips.TryGetValue(lang + "\n" + label, out var tip);
+            return string.IsNullOrEmpty(tip) ? original : tip;
         }
 
         private static void Set(string lang, string label, string tip)

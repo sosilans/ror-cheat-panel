@@ -363,17 +363,33 @@ namespace RoRCheatPanel.Channel
                 var tip = Text("Description", def);
                 GUILayout.BeginHorizontal(GUILayout.Width(210f));
                 var rect = GUILayoutUtility.GetRect(28f, 28f, GUILayout.Width(28f), GUILayout.Height(28f));
-                var sprite = SpriteFor(def);
+                var sprite = SpriteFor(def, true);
                 if (Event.current.type == EventType.Repaint)
                 {
-                    if (sprite != null && sprite.texture != null)
+                    var iconColor = GUI.color;
+                    try
                     {
-                        var area = sprite.textureRect;
-                        var uv = new Rect(area.x / sprite.texture.width, area.y / sprite.texture.height, area.width / sprite.texture.width, area.height / sprite.texture.height);
-                        GUI.DrawTextureWithTexCoords(rect, sprite.texture, uv, true);
+                        GUI.color = iconColor;
+                        if (sprite != null && sprite.texture != null)
+                        {
+                            var area = sprite.textureRect;
+                            var uv = new Rect(area.x / sprite.texture.width, area.y / sprite.texture.height, area.width / sprite.texture.width, area.height / sprite.texture.height);
+                                                        var gray = !on ? GrayArtifact(sprite) : null;
+                            if (gray != null) GUI.DrawTexture(rect, gray, ScaleMode.ScaleToFit, true);
+                            else
+                            {
+                                if (!on) GUI.color = new Color(0.32f, 0.32f, 0.32f, iconColor.a);
+                                GUI.DrawTextureWithTexCoords(rect, sprite.texture, uv, true);
+                            }
+                        }
+                                                else
+                        {
+                            GUI.color = on ? iconColor : new Color(0.36f, 0.36f, 0.36f, iconColor.a);
+                            GUI.DrawTexture(rect, Gem(), ScaleMode.ScaleToFit, true);
+                        }
+
                     }
-                    else
-                        GUI.DrawTexture(rect, Gem(), ScaleMode.ScaleToFit, true);
+                    finally { GUI.color = iconColor; }
                 }
 
                 if (GUILayout.Button(new GUIContent(Text("DisplayName", def), tip), GUILayout.Height(32f), GUILayout.MinWidth(150f)))
@@ -392,12 +408,63 @@ namespace RoRCheatPanel.Channel
             return false;
         }
 
-        private static Sprite SpriteFor(ArtifactDef def)
+        private static readonly Dictionary<int, Texture2D> GrayArtifacts = new Dictionary<int, Texture2D>();
+
+        private static Texture2D GrayArtifact(Sprite sprite)
         {
-            if (def.smallIconSelectedSprite != null && def.smallIconSelectedSprite.texture != null)
-                return def.smallIconSelectedSprite;
-            if (def.smallIconDeselectedSprite != null && def.smallIconDeselectedSprite.texture != null)
-                return def.smallIconDeselectedSprite;
+            int id = sprite.GetInstanceID();
+            if (GrayArtifacts.TryGetValue(id, out var cached)) return cached;
+            RenderTexture rt = null;
+            Texture2D result = null;
+            var previous = RenderTexture.active;
+            try
+            {
+                var area = sprite.textureRect;
+                const int n = 48;
+                rt = RenderTexture.GetTemporary(n, n, 0, RenderTextureFormat.ARGB32);
+                Graphics.Blit(sprite.texture, rt, new Vector2(area.width/sprite.texture.width, area.height/sprite.texture.height),
+                    new Vector2(area.x/sprite.texture.width, area.y/sprite.texture.height));
+                RenderTexture.active = rt;
+                result = new Texture2D(n, n, TextureFormat.RGBA32, false);
+                result.ReadPixels(new Rect(0,0,n,n),0,0);
+                var pixels = result.GetPixels();
+                float peak = 0f;
+                foreach (var p in pixels)
+                    if (p.a > 0.25f) peak = Mathf.Max(peak, Mathf.Max(p.r, Mathf.Max(p.g,p.b)));
+                peak = Mathf.Max(peak, 0.05f);
+                for (int i=0;i<pixels.Length;i++)
+                {
+                    var p = pixels[i];
+                    float l = Mathf.Clamp01(Mathf.Max(p.r,Mathf.Max(p.g,p.b))/peak);
+                    float value = Mathf.Lerp(0.10f,0.40f,l);
+                    pixels[i] = new Color(value,value,value,p.a);
+                }
+                result.SetPixels(pixels);
+                result.Apply(false,true);
+                GrayArtifacts[id] = result;
+                return result;
+            }
+            catch
+            {
+                if (result != null) UnityEngine.Object.Destroy(result);
+                GrayArtifacts[id] = null;
+                return null;
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                if (rt != null) RenderTexture.ReleaseTemporary(rt);
+            }
+        }
+
+        private static Sprite SpriteFor(ArtifactDef def, bool enabled)
+        {
+            var preferred = enabled ? def.smallIconSelectedSprite : def.smallIconDeselectedSprite;
+            if (preferred != null && preferred.texture != null)
+                return preferred;
+            var fallback = enabled ? def.smallIconDeselectedSprite : def.smallIconSelectedSprite;
+            if (fallback != null && fallback.texture != null)
+                return fallback;
             Sprite found;
             if (Loaded.TryGetValue((int)def.artifactIndex, out found) && found != null)
                 return found;

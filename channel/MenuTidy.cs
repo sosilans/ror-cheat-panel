@@ -110,7 +110,7 @@ namespace RoRCheatPanel.Channel
                     : Tr("От первого лица", "First person", "Primera persona");
                 if (GUILayout.Button(face, GUILayout.Width(180f), GUILayout.Height(28f)))
                     ChannelPlugin.SetFirstPerson(!ChannelPlugin.FirstPerson);
-                Toggle("fun_disco", "Disco", 150f);
+
                 if (GUILayout.Button(L("fun_cam_reset"), GUILayout.Width(190f), GUILayout.Height(28f)))
                     Call("RoRCheatPanel.CheatRuntime", "RestoreCamera");
                 GUILayout.EndHorizontal();
@@ -128,9 +128,9 @@ namespace RoRCheatPanel.Channel
                 ScaleButton("fun_mega", 6f);
                 GUILayout.EndHorizontal();
                 GUILayout.BeginHorizontal();
-                var scale = ReadFloat("BodyScale", 1f);
+                var scale = LocalVisualEffects.SelectedScale();
                 GUILayout.Label(string.Format(L("fun_scale"), scale.ToString("0.00")), GUILayout.Width(160f));
-                Write("BodyScale", GUILayout.HorizontalSlider(scale, 0.2f, 8f));
+                var nextScale = GUILayout.HorizontalSlider(scale, 0.2f, 8f); if (Mathf.Abs(nextScale-scale)>0.001f) LocalVisualEffects.SetSelectedScale(nextScale);
                 GUILayout.EndHorizontal();
                 GUILayout.Label(Tr(
                     "Другие игроки этот ползунок не видят.",
@@ -235,11 +235,12 @@ namespace RoRCheatPanel.Channel
         {
             if (GUILayout.Button(L(key), GUILayout.Width(110f), GUILayout.Height(28f)))
             {
-                Write("BodyScale", scale);
+                LocalVisualEffects.SetSelectedScale(scale);
                 ChannelPlugin.AcceptDistance(CameraFraming.DistanceForBody(scale));
             }
         }
 
+        internal static void DrawPanelDisco() { GUILayout.BeginVertical(GUI.skin.box); Toggle("fun_disco","Disco",180f); PanelClick.DrawSetting(); PanelResize.DrawReset(); GUILayout.EndVertical(); }
         private static void Toggle(string key, string field, float width)
         {
             var value = ReadBool(field);

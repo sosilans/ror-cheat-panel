@@ -121,19 +121,46 @@ namespace RoRCheatPanel.Channel
             return false;
         }
 
-        public static void ContentPrefix(GUIContent content)
+        // Only suppress obvious button controls. Card labels and icon tooltips remain untouched.
+        private static readonly HashSet<string> NoTipLabels = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            if (content == null || string.IsNullOrEmpty(content.text))
+            "+","-","\u2212","<",">","<<",">>","\u2039","\u203a","\u00ab","\u00bb","\u2190","\u2192","\u2191","\u2193","\u25c0","\u25b6","\u25b2","\u25bc","\u25c4","\u25ba",
+            "Back","Forward","Previous","Prev","Next","Next page","Previous page","\u041d\u0430\u0437\u0430\u0434","\u0412\u043f\u0435\u0440\u0451\u0434","\u0412\u043f\u0435\u0440\u0435\u0434","\u041f\u0440\u0435\u0434\u044b\u0434\u0443\u0449\u0430\u044f","\u0421\u043b\u0435\u0434\u0443\u044e\u0449\u0430\u044f","Anterior","Siguiente","Atr\u00e1s","Adelante","Sig.",
+            "Apply","\u041f\u0440\u0438\u043c\u0435\u043d\u0438\u0442\u044c","Aplicar","Kill","\u0423\u0431\u0438\u0442\u044c","Matar",
+            "Player","Players","Monster","Monsters","Neutral","Lunar","Void","Player team","Monster team","Neutral team",
+            "\u0418\u0433\u0440\u043e\u043a","\u0418\u0433\u0440\u043e\u043a\u0438","\u041c\u043e\u043d\u0441\u0442\u0440","\u041c\u043e\u043d\u0441\u0442\u0440\u044b","\u041d\u0435\u0439\u0442\u0440\u0430\u043b","\u041d\u0435\u0439\u0442\u0440\u0430\u043b\u044c\u043d\u044b\u0435","\u041b\u0443\u043d\u043d\u044b\u0435","\u0421\u0442\u0430\u0442\u044c \u0438\u0433\u0440\u043e\u043a\u043e\u043c","\u0421\u0442\u0430\u0442\u044c \u043c\u043e\u043d\u0441\u0442\u0440\u043e\u043c","\u0421\u0442\u0430\u0442\u044c \u043d\u0435\u0439\u0442\u0440\u0430\u043b\u043e\u043c","\u041a\u043e\u043c\u0430\u043d\u0434\u0430 \u0438\u0433\u0440\u043e\u043a\u0430","\u041a\u043e\u043c\u0430\u043d\u0434\u0430 \u043c\u043e\u043d\u0441\u0442\u0440\u043e\u0432",
+            "Jugador","Jugadores","Monstruo","Monstruos","Equipo jugador","Equipo monstruo","Neutrales",
+            "Monsoon","Eclipse","\u0421\u0435\u0437\u043e\u043d \u0434\u043e\u0436\u0434\u0435\u0439","\u0417\u0430\u0442\u043c\u0435\u043d\u0438\u0435","Monz\u00f3n","Eclipse",
+            "Item +","Item -","\u041f\u0440\u0435\u0434\u043c\u0435\u0442 +","\u041f\u0440\u0435\u0434\u043c\u0435\u0442 -","Objeto +","Objeto -"
+        };
+        private static bool Suppressed(string label)
+        {
+            return !string.IsNullOrEmpty(label)&&NoTipLabels.Contains(label.Trim());
+        }
+        private static bool Repeated(string label,string tip)
+        {
+            return !string.IsNullOrWhiteSpace(label)&&!string.IsNullOrWhiteSpace(tip)&&
+                string.Equals(label.Trim(),tip.Trim().TrimEnd('.'),StringComparison.OrdinalIgnoreCase);
+        }
+        public static void ContentPrefix(ref GUIContent content)
+        {
+            if(content==null||string.IsNullOrEmpty(content.text))return;
+            var label=content.text;
+            if(Suppressed(label))
+            {
+                if(!string.IsNullOrEmpty(content.tooltip))content=new GUIContent(content){tooltip=string.Empty};
                 return;
-            var tip = For(content.text);
-            if (string.IsNullOrEmpty(tip))
-                return;
-            if (string.IsNullOrEmpty(content.tooltip) || content.tooltip == content.text)
-                content.tooltip = tip;
+            }
+            if(!string.IsNullOrEmpty(content.tooltip)&&!Repeated(label,content.tooltip))return;
+            var tip=For(label);
+            // Do not mutate cached/shared catalog content or fabricate a duplicate hint.
+            if(!string.IsNullOrEmpty(tip)||!string.IsNullOrEmpty(content.tooltip))
+                content=new GUIContent(content){tooltip=tip??string.Empty};
         }
 
         public static void AfterLoc(string key, ref string __result)
         {
+            if (key == "window_title" || key == "window_disco") { __result = "Silans RoR Admin Panel  {0}"; return; }
             if (key == "god_on") __result = Tr("\u0411\u0435\u0441\u0441\u043c\u0435\u0440\u0442\u0438\u0435: \u0432\u043a\u043b.", "Godmode: on", "Invulnerable: s\u00ed");
             else if (key == "god_off") __result = Tr("\u0411\u0435\u0441\u0441\u043c\u0435\u0440\u0442\u0438\u0435: \u0432\u044b\u043a\u043b.", "Godmode: off", "Invulnerable: no");
             else if (key == "noclip_on") __result = Tr("\u041f\u043e\u043b\u0451\u0442 \u0445\u043e\u0441\u0442\u0430: \u0432\u043a\u043b.", "Noclip: on", "Vuelo: s\u00ed");
@@ -166,7 +193,7 @@ namespace RoRCheatPanel.Channel
 
         private static string For(string label)
         {
-            if (string.IsNullOrEmpty(label))
+            if (string.IsNullOrEmpty(label) || Suppressed(label))
                 return null;
             var original = label;
             var lang = Lang();
@@ -199,7 +226,7 @@ namespace RoRCheatPanel.Channel
                 case "Reino oculto": label = "Hidden Realm"; break;
             }
             Tips.TryGetValue(lang + "\n" + label, out var tip);
-            return string.IsNullOrEmpty(tip) ? original : tip;
+            return string.IsNullOrEmpty(tip)||Repeated(original,tip) ? null : tip;
         }
 
         private static void Set(string lang, string label, string tip)

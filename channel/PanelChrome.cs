@@ -38,7 +38,7 @@ namespace RoRCheatPanel.Channel
         private static string _capture;
         internal static bool HotkeysReplaced;
 
-        internal static bool Capturing => _capture != null;
+        internal static bool Capturing => _capture != null; internal static int LastCaptureFrame=-100;
 
         public static void Install(Harmony harmony)
         {
@@ -48,6 +48,7 @@ namespace RoRCheatPanel.Channel
             if (draw != null)
                 harmony.Patch(
                     draw,
+                    prefix: new HarmonyMethod(typeof(PanelResize), nameof(PanelResize.CaptureInWindow)) { priority = Priority.First },
                     transpiler: new HarmonyMethod(typeof(PanelChrome), nameof(ShrinkDrag)),
                     postfix: new HarmonyMethod(typeof(PanelChrome), nameof(AfterDraw)));
             if (onGui != null)
@@ -66,7 +67,7 @@ namespace RoRCheatPanel.Channel
 
         private static bool BlockWhileCapturing(ref bool __result)
         {
-            if (_capture == null)
+            if (_capture == null && Time.frameCount>LastCaptureFrame+1)
                 return true;
             __result = false;
             return false;
@@ -74,6 +75,7 @@ namespace RoRCheatPanel.Channel
 
         private static void AfterDraw()
         {
+            PanelResize.Grip(); var panel=ReadRect(); PanelFixes.DrawWindowTooltip(panel.width,panel.height);
             var width = ReadRect().width;
             var button = new Rect(width - 28f, 3f, 22f, 18f);
             var current = Event.current;
@@ -131,6 +133,11 @@ namespace RoRCheatPanel.Channel
                 "Pulsa Tecla y la nueva combinación. Se guarda sola, no hace falta abrir el archivo."));
             for (var i = 0; i < HotkeyFields.Length; i++)
                 DrawRow(HotkeyFields[i], RowLabel(i));
+            GUILayout.Space(10f);
+            GUILayout.Label(Tr("Дополнительные бинды (хост)", "Optional hotkeys (host)", "Teclas opcionales (anfitrión)"));
+            GUILayout.Label(Tr("По умолчанию не назначены. NPC и предметы выбираются во вкладке Спавн.", "Unassigned by default. Select NPCs and pickups in Spawn.", "Sin asignar. Elige PNJ y objetos en Invocar."));
+            for(int i=0;i<QuickHotkeys.Keys.Length;i++)DrawRow(QuickHotkeys.Keys[i],QuickHotkeys.Label(i));
+            QuickHotkeys.DrawSettings();
             GUILayout.EndVertical();
         }
 
@@ -145,11 +152,11 @@ namespace RoRCheatPanel.Channel
         private static void DrawRow(string field, string label)
         {
             GUILayout.BeginHorizontal();
-            GUILayout.Label(label, GUILayout.Width(220f));
+            GUILayout.Label(label, GUILayout.MinWidth(140f),GUILayout.ExpandWidth(true));
             var binding = _capture == field
                 ? Tr("жми клавишу...", "press a key...", "pulsa una tecla...")
                 : BindText(field);
-            GUILayout.Label(binding, GUILayout.Width(200f));
+            GUILayout.Label(binding, GUILayout.Width(130f));
             if (GUILayout.Button(Tr("Клавиша", "Key", "Tecla"), GUILayout.Width(90f), GUILayout.Height(22f)))
                 _capture = field;
             if (GUILayout.Button(Tr("Сброс", "Clear", "Borrar"), GUILayout.Width(70f), GUILayout.Height(22f)))
@@ -213,6 +220,7 @@ namespace RoRCheatPanel.Channel
 
         private static void Assign(string fieldName, KeyCode key, KeyCode[] mods)
         {
+            LastCaptureFrame=Time.frameCount;
             var entry = Entry(fieldName);
             var value = entry?.GetType().GetProperty("Value");
             var current = value?.GetValue(entry);
@@ -221,9 +229,18 @@ namespace RoRCheatPanel.Channel
             var ctor = current.GetType().GetConstructor(new[] { typeof(KeyCode), typeof(KeyCode[]) });
             if (ctor == null)
                 return;
-            value.SetValue(entry, ctor.Invoke(new object[] { key, mods ?? Array.Empty<KeyCode>() }));
+            var proposed=ctor.Invoke(new object[] { key, mods ?? Array.Empty<KeyCode>() });
+            if(key!=KeyCode.None)
+            {
+                foreach(var other in HotkeyFields)
+                    if(other!=fieldName && SameBinding(other,proposed)){QuickHotkeys.Toast(Tr("Клавиша уже назначена","Shortcut already assigned","Tecla ya asignada"));return;}
+                foreach(var other in QuickHotkeys.Keys)
+                    if(other!=fieldName && SameBinding(other,proposed)){QuickHotkeys.Toast(Tr("Клавиша уже назначена","Shortcut already assigned","Tecla ya asignada"));return;}
+            }
+            value.SetValue(entry, proposed);
         }
 
+        private static bool SameBinding(string field,object proposed){var e=Entry(field);var v=e?.GetType().GetProperty("Value")?.GetValue(e);return v!=null&&string.Equals(v.ToString(),proposed.ToString(),StringComparison.Ordinal);}
         private static string BindText(string fieldName)
         {
             var entry = Entry(fieldName);
@@ -238,6 +255,7 @@ namespace RoRCheatPanel.Channel
 
         private static object Entry(string fieldName)
         {
+            var optional=QuickHotkeys.Entry(fieldName);if(optional!=null)return optional;
             var config = Type.GetType("RoRCheatPanel.CheatConfig, RoRCheatPanel");
             return config?.GetField(fieldName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null);
         }

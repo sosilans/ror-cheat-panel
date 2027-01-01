@@ -359,7 +359,7 @@ namespace RoRCheatPanel.Channel
                     continue;
                 var on = RunArtifactManager.instance.IsArtifactEnabled(def);
                 var prev = GUI.backgroundColor;
-                GUI.backgroundColor = on ? new Color(0.45f, 0.75f, 0.4f) : new Color(0.3f, 0.3f, 0.3f);
+                GUI.backgroundColor = on ? ThemeButtons.Active() : new Color(0.3f, 0.3f, 0.3f);
                 var tip = Text("Description", def);
                 GUILayout.BeginHorizontal(GUILayout.Width(210f));
                 var rect = GUILayoutUtility.GetRect(28f, 28f, GUILayout.Width(28f), GUILayout.Height(28f));
@@ -369,25 +369,12 @@ namespace RoRCheatPanel.Channel
                     var iconColor = GUI.color;
                     try
                     {
-                        GUI.color = iconColor;
-                        if (sprite != null && sprite.texture != null)
-                        {
-                            var area = sprite.textureRect;
-                            var uv = new Rect(area.x / sprite.texture.width, area.y / sprite.texture.height, area.width / sprite.texture.width, area.height / sprite.texture.height);
-                                                        var gray = !on ? GrayArtifact(sprite) : null;
-                            if (gray != null) GUI.DrawTexture(rect, gray, ScaleMode.ScaleToFit, true);
-                            else
-                            {
-                                if (!on) GUI.color = new Color(0.32f, 0.32f, 0.32f, iconColor.a);
-                                GUI.DrawTextureWithTexCoords(rect, sprite.texture, uv, true);
-                            }
-                        }
-                                                else
-                        {
-                            GUI.color = on ? iconColor : new Color(0.36f, 0.36f, 0.36f, iconColor.a);
-                            GUI.DrawTexture(rect, Gem(), ScaleMode.ScaleToFit, true);
-                        }
-
+                        // A normalized monochrome mask preserves the artifact silhouette and
+                        // removes the original hue, allowing every active icon to follow the theme.
+                        var tint = on ? Color.Lerp(ThemeButtons.Active(), Color.white, 0.35f) : new Color(0.43f,0.43f,0.43f);
+                        GUI.color = new Color(tint.r,tint.g,tint.b,iconColor.a);
+                        var mask = sprite != null && sprite.texture != null ? GrayArtifact(sprite) : null;
+                        GUI.DrawTexture(rect, mask != null ? mask : Gem(), ScaleMode.ScaleToFit, true);
                     }
                     finally { GUI.color = iconColor; }
                 }
@@ -436,7 +423,7 @@ namespace RoRCheatPanel.Channel
                 {
                     var p = pixels[i];
                     float l = Mathf.Clamp01(Mathf.Max(p.r,Mathf.Max(p.g,p.b))/peak);
-                    float value = Mathf.Lerp(0.10f,0.40f,l);
+                    float value = Mathf.Lerp(0.25f,1.00f,l);
                     pixels[i] = new Color(value,value,value,p.a);
                 }
                 result.SetPixels(pixels);

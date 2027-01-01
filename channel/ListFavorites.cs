@@ -26,7 +26,8 @@ namespace RoRCheatPanel.Channel
                 var draw = type?.GetMethod("Draw", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
                 if (draw == null)
                     continue;
-                var swap = tab == "SkillsTab" ? nameof(SwapSkills) : nameof(SwapVirtual);
+                var move=tab=="ItemsTab"||tab=="CharactersTab"||tab=="StagesTab"; var swap=move?nameof(SwapMovedFilters):tab=="EquipmentTab"?nameof(SwapEquipment):nameof(SwapVirtual);
+                if(move)harmony.Patch(draw,prefix:new HarmonyMethod(typeof(ListFavorites),nameof(CommitMovedFilters)));
                 harmony.Patch(draw, transpiler: new HarmonyMethod(typeof(ListFavorites), swap));
             }
 
@@ -63,25 +64,28 @@ namespace RoRCheatPanel.Channel
 
         private static void DrawSkillBar()
         {
-            if (Event.current.type == EventType.Layout)
-            {
-                _skillSlot = _pendingSkillSlot;
-                _experimentalSkills = _pendingExperimentalSkills;
-            }
-            SlotChoice(SkillSlot.Primary, "M1");
-            SlotChoice(SkillSlot.Secondary, "M2");
-            SlotChoice(SkillSlot.Utility, "Shift");
-            SlotChoice(SkillSlot.Special, "R");
-            _pendingExperimentalSkills = GUILayout.Toggle(_experimentalSkills,
-                new GUIContent(Tr("\u0427\u0443\u0436\u0438\u0435", "Experimental", "Experimentales"),
-                    Tr("\u0427\u0443\u0436\u0438\u0435 \u0441\u043a\u0438\u043b\u043b\u044b \u043c\u043e\u0433\u0443\u0442 \u043d\u0435 \u0440\u0430\u0431\u043e\u0442\u0430\u0442\u044c.", "Foreign skills may not work.", "Las habilidades ajenas pueden fallar.")), GUILayout.Width(130f));
+            GUILayout.BeginHorizontal();
+            SlotChoice(SkillSlot.Primary,"M1");
+            SlotChoice(SkillSlot.Secondary,"M2");
+            SlotChoice(SkillSlot.Utility,"Shift");
+            SlotChoice(SkillSlot.Special,"R");
+            GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            var previous=GUI.backgroundColor;
+            if(!_experimentalSkills)GUI.backgroundColor=ThemeButtons.Active();
+            if(GUILayout.Button(Tr("\u0420\u043e\u0434\u043d\u044b\u0435 \u0441\u043a\u0438\u043b\u043b\u044b","Native skills","Habilidades nativas"),GUILayout.Height(28f)))_pendingExperimentalSkills=false;
+            GUI.backgroundColor=previous;
+            if(_experimentalSkills)GUI.backgroundColor=ThemeButtons.Active();
+            if(GUILayout.Button(new GUIContent(Tr("\u0412\u0441\u0435 \u0441\u043a\u0438\u043b\u043b\u044b (Experimental)","All skills (Experimental)","Todas (experimentales)"),Tr("\u0427\u0443\u0436\u0438\u0435 \u0441\u043a\u0438\u043b\u043b\u044b \u043c\u043e\u0433\u0443\u0442 \u043d\u0435 \u0440\u0430\u0431\u043e\u0442\u0430\u0442\u044c.","Foreign skills may not work.","Las habilidades ajenas pueden fallar.")),GUILayout.Height(28f)))_pendingExperimentalSkills=true;
+            GUI.backgroundColor=previous;
+            GUILayout.EndHorizontal();
         }
 
         private static void SlotChoice(SkillSlot slot, string label)
         {
             var prev = GUI.backgroundColor;
             if (_skillSlot == slot)
-                GUI.backgroundColor = new Color(0.45f, 0.55f, 0.9f);
+                GUI.backgroundColor = ThemeButtons.Active();
             var tip = Tr(
                 "Сюда запишется скилл с карточки.",
                 "The card skill is assigned here.",
@@ -89,6 +93,57 @@ namespace RoRCheatPanel.Channel
             if (GUILayout.Button(new GUIContent(label, tip), GUILayout.Height(26f)))
                 _pendingSkillSlot = slot;
             GUI.backgroundColor = prev;
+        }
+
+        private static readonly Dictionary<string,bool> PendingFilters=new Dictionary<string,bool>();
+        private static bool KeepMovedToggle(string label,bool old,float width)=>old;
+        private static IEnumerable<CodeInstruction> SwapMovedFilters(IEnumerable<CodeInstruction> instructions)
+        {
+            var helper=AccessTools.Method(typeof(ListFavorites),nameof(KeepMovedToggle));
+            foreach(var ins in SwapVirtual(instructions))
+            {
+                if(ins.operand is MethodInfo m&&m.Name=="ToggleButton"&&m.DeclaringType?.FullName=="RoRCheatPanel.UI.UiHelpers"&&m.GetParameters().Length==3)ins.operand=helper;
+                yield return ins;
+            }
+        }
+        private static string[] MovedFields(string tab)=>tab=="ItemsTab"?new[]{"_t1","_t2","_t3","_lunar","_boss","_void","_food","_other","_hidden"}:
+            tab=="CharactersTab"?new[]{"_survivors","_monsters","_bosses","_drones","_other"}:tab=="StagesTab"?new[]{"_stages","_intermission","_other"}:Array.Empty<string>();
+        private static string[] MovedLabels(string tab)=>tab=="ItemsTab"?new[]{"tier_white","tier_green","tier_red","tier_lunar","tier_boss","tier_void","tier_food","tier_other","hidden"}:
+            tab=="CharactersTab"?new[]{"chars_survivors","chars_monsters","chars_bosses","chars_drones","chars_other"}:tab=="StagesTab"?new[]{"stages","intermission","other_scenes"}:Array.Empty<string>();
+        private static void CommitMovedFilters(MethodBase __originalMethod)
+        {
+            if(Event.current==null||Event.current.type!=EventType.Layout)return;
+            var t=__originalMethod.DeclaringType;var tab=t.Name;
+            foreach(var f in MovedFields(tab))
+                if(PendingFilters.TryGetValue(tab+f,out var next)){t.GetField(f,BindingFlags.NonPublic|BindingFlags.Static)?.SetValue(null,next);PendingFilters.Remove(tab+f);}
+        }
+        private static void DrawMovedFilters(string tab)
+        {
+            var fields=MovedFields(tab);if(fields.Length==0)return;
+            var labels=MovedLabels(tab);var t=Type.GetType("RoRCheatPanel.UI.Tabs."+tab+", RoRCheatPanel");var loc=Type.GetType("RoRCheatPanel.Loc, RoRCheatPanel")?.GetMethod("T",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Static,null,new[]{typeof(string)},null);
+            GUILayout.BeginHorizontal();
+            for(int i=0;i<fields.Length;i++)
+            {
+                var f=t?.GetField(fields[i],BindingFlags.NonPublic|BindingFlags.Static);
+                if(f==null)continue;
+                bool on=f.GetValue(null) is bool b&&b;
+                var old=GUI.backgroundColor;if(on)GUI.backgroundColor=ThemeButtons.Active();
+                var label=loc?.Invoke(null,new object[]{labels[i]}) as string??labels[i];
+                if(GUILayout.Button(label,GUILayout.Height(26f)))PendingFilters[tab+fields[i]]=!on;
+                GUI.backgroundColor=old;
+            }
+            GUILayout.EndHorizontal();
+        }
+
+        private static bool KeepEquipmentToggle(string label,bool old,float width)=>true;
+        private static IEnumerable<CodeInstruction> SwapEquipment(IEnumerable<CodeInstruction> instructions)
+        {
+            var helper=AccessTools.Method(typeof(ListFavorites),nameof(KeepEquipmentToggle));
+            foreach(var ins in SwapVirtual(instructions))
+            {
+                if(ins.operand is MethodInfo m&&m.Name=="ToggleButton"&&m.DeclaringType?.FullName=="RoRCheatPanel.UI.UiHelpers"&&m.GetParameters().Length==3)ins.operand=helper;
+                yield return ins;
+            }
         }
 
         private static IEnumerable<CodeInstruction> SwapVirtual(IEnumerable<CodeInstruction> instructions)
@@ -105,7 +160,15 @@ namespace RoRCheatPanel.Channel
         private static void DrawCards<T>(IList<T> rows, Vector2 scroll, float rowHeight, Action<T> drawRow)
         {
             if (rows == null || rows.Count == 0)
+            {
+                var tab=typeof(T).DeclaringType?.Name;
+                if(tab=="ItemsTab")DrawInventoryGrid(new ArrayList(),ItemPages,tab);
+                else if(tab=="EquipmentTab")DrawInventoryGrid(new ArrayList(),EquipmentPages,tab);
+                else if(tab=="CharactersTab")DrawInventoryGrid(new ArrayList(),BodyPages,tab);
+                else if(tab=="StagesTab")DrawInventoryGrid(new ArrayList(),StagePages,tab);
+                else if(tab=="SkillsTab")DrawSkillGrid(new ArrayList());
                 return;
+            }
             if (Key(rows[0]) == null || !(rows is IList list))
             {
                 for (var i = 0; i < rows.Count; i++)
@@ -135,7 +198,7 @@ namespace RoRCheatPanel.Channel
         {
             if (Event.current.type == EventType.Layout)
             {
-                NativeSkills.Clear();
+                _skillSlot=_pendingSkillSlot;_experimentalSkills=_pendingExperimentalSkills;NativeSkills.Clear();
                 var context = new System.Text.StringBuilder(_skillSlot.ToString());
                 context.Append(_experimentalSkills ? "+all" : "+native");
                 bool first = true;
@@ -211,6 +274,7 @@ namespace RoRCheatPanel.Channel
 
         private static readonly InventoryPages ItemPages = new InventoryPages();
         private static readonly InventoryPages EquipmentPages = new InventoryPages();
+        private static readonly CatalogFilter LootEquipmentFilter=new CatalogFilter();
 
         private static readonly InventoryPages BodyPages = new InventoryPages();
         private static readonly InventoryPages SkillPages = new InventoryPages();
@@ -221,9 +285,11 @@ namespace RoRCheatPanel.Channel
         {
             var search = Type.GetType("RoRCheatPanel.UI.Tabs." + tab + ", RoRCheatPanel")
                 ?.GetField("_search", BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null) as string;
+            if(tab=="EquipmentTab"){search+="|"+LootEquipmentFilter.Current;var filtered=new ArrayList();foreach(var row in list)if(row.GetType().GetField("Def")?.GetValue(row) is EquipmentDef def&&LootEquipmentFilter.AllowsEquipment(def))filtered.Add(row);list=filtered;}
             Metrics(out var cols, out var card);
             var pageSize = cols * 4;
             PageRange(list.Count, pageSize, state, search, out var start, out var end);
+            if(tab=="EquipmentTab")LootEquipmentFilter.DrawEquipment(); else if(tab=="SkillsTab")DrawSkillBar(); else DrawMovedFilters(tab);
             DrawGrid(list, start, end);
             DrawPageControls(list.Count, pageSize, state, false);
             GUILayout.Space(8f);
@@ -289,20 +355,23 @@ namespace RoRCheatPanel.Channel
             for (var row = start; row < end; row += cols)
             {
                 GUILayout.BeginHorizontal();
+                GUILayout.FlexibleSpace();
                 for (var i = row; i < Math.Min(row + cols, end); i++) DrawCard(list[i], card);
+                for(var i=Math.Min(row+cols,end);i<row+cols;i++) GUILayout.Space(card+4f);
+                GUILayout.FlexibleSpace();
                 GUILayout.EndHorizontal();
             }
             GUILayout.Space(10f);
         }
 
-        private static void Metrics(out int cols, out float card)
+        internal static void Metrics(out int cols, out float card)
         {
             var panel = 900f;
             var window = Type.GetType("RoRCheatPanel.UI.CheatWindow, RoRCheatPanel");
             if (window?.GetField("_rect", BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null) is Rect area && area.width > 200f)
-                panel = area.width - 36f;
-            cols = Mathf.Clamp(Mathf.FloorToInt(panel / 112f), 4, 14);
-            card = Mathf.Floor((panel / cols) - 6f);
+                panel = area.width - 82f;
+            cols = Mathf.Clamp(Mathf.FloorToInt(panel / 108f), 4, 14);
+            card = Mathf.Floor((panel / cols) - 8f);
         }
 
         private static void DrawCard(object row, float card)
@@ -790,18 +859,19 @@ namespace RoRCheatPanel.Channel
             }
         }
 
+        private static readonly Dictionary<Tuple<string,Type>,MethodInfo> DescriptionMethods=new Dictionary<Tuple<string,Type>,MethodInfo>();
         private static string DescribeOf(string method, object arg)
         {
             var type = Type.GetType("RoRCheatPanel.GameUtil, RoRCheatPanel");
             if (type == null || arg == null)
                 return "";
-            foreach (var info in type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
+            var key=Tuple.Create(method,arg.GetType()); if(DescriptionMethods.TryGetValue(key,out var cached))return cached?.Invoke(null,new[]{arg}) as string??""; foreach (var info in type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
             {
                 if (info.Name != method)
                     continue;
                 var parameters = info.GetParameters();
                 if (parameters.Length == 1 && parameters[0].ParameterType.IsInstanceOfType(arg))
-                    return info.Invoke(null, new[] { arg }) as string ?? "";
+                    { DescriptionMethods[key]=info; return info.Invoke(null, new[] { arg }) as string ?? ""; }
             }
 
             return "";

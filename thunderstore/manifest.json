@@ -1,8 +1,8 @@
 {
   "name": "RoRCheatPanel",
-  "version_number": "1.2.0",
+  "version_number": "1.2.2",
   "website_url": "https://ror-cheat-panel.netlify.app",
-  "description": "Host cheat panel for Risk of Rain 2. The build stays in sync with https://ror-cheat-panel.netlify.app",
+  "description": "Host/admin sandbox panel for Risk of Rain 2. NPC spawning, War, hotkeys, map cleanup and Chaos.",
   "dependencies": [
     "bbepis-BepInExPack-5.4.2122"
   ]

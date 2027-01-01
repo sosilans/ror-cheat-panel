@@ -15,6 +15,8 @@ namespace RoRCheatPanel.Channel
         private static readonly FieldInfo LowGravity=Runtime?.GetField("LowGravity",Flags);
         private static readonly FieldInfo Noclip=Runtime?.GetField("Noclip",Flags);
         private static readonly MethodInfo TargetMethod=Type.GetType("RoRCheatPanel.GameUtil, RoRCheatPanel")?.GetMethod("Targets",Flags);
+        private static readonly Dictionary<NetworkUser,float> Scales=new Dictionary<NetworkUser,float>();
+        private static Run _scaleRun;
         private static readonly Dictionary<Transform,Vector3> Saved=new Dictionary<Transform,Vector3>();
         private static readonly HashSet<Transform> Current=new HashSet<Transform>();
         private static readonly List<Transform> Stale=new List<Transform>();
@@ -29,19 +31,44 @@ namespace RoRCheatPanel.Channel
             if(gravity!=null) harmony.Patch(gravity,prefix:new HarmonyMethod(typeof(LocalVisualEffects),nameof(Gravity)));
         }
 
+        private static void EnsureScaleRun()
+        {
+            if(!ReferenceEquals(_scaleRun, Run.instance))
+            {
+                Scales.Clear();
+                _scaleRun=Run.instance;
+            }
+        }
+
+        internal static float SelectedScale()
+        {
+            EnsureScaleRun();
+            var users=PlayerEffects.Selected();
+            return users.Count>0&&Scales.TryGetValue(users[0],out var scale)?scale:1f;
+        }
+
+        internal static void SetSelectedScale(float scale)
+        {
+            EnsureScaleRun();
+            foreach(var u in PlayerEffects.Selected())
+            {
+                if(Mathf.Abs(scale-1f)<0.001f) Scales.Remove(u);
+                else Scales[u]=Mathf.Clamp(scale,0.2f,8f);
+            }
+        }
+
         private static bool Scale()
         {
-            var scale=BodyScale?.GetValue(null) is float s ? Mathf.Clamp(s,0.2f,8f) : 1f;
+            EnsureScaleRun();
             Current.Clear();
-            if(Mathf.Abs(scale-1f)>0.001f && TargetMethod?.Invoke(null,null) is IEnumerable<NetworkUser> users)
-                foreach(var user in users)
-                {
-                    var body=user!=null?user.GetCurrentBody():null;
-                    var model=body!=null&&body.modelLocator!=null?body.modelLocator.modelTransform:null;
-                    if(model==null || !Current.Add(model)) continue;
-                    if(!Saved.TryGetValue(model,out var original)) Saved[model]=original=model.localScale;
-                    model.localScale=original*scale;
-                }
+            foreach(var pair in Scales)
+            {
+                var body=pair.Key!=null?pair.Key.GetCurrentBody():null;
+                var model=body!=null&&body.modelLocator!=null?body.modelLocator.modelTransform:null;
+                if(model==null||!Current.Add(model)) continue;
+                if(!Saved.TryGetValue(model,out var original)) Saved[model]=original=model.localScale;
+                model.localScale=original*pair.Value;
+            }
             Stale.Clear();
             foreach(var pair in Saved)
                 if(pair.Key==null || !Current.Contains(pair.Key)) Stale.Add(pair.Key);

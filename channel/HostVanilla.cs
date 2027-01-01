@@ -23,6 +23,9 @@ namespace RoRCheatPanel.Channel
         private static readonly List<BuffDef> Buffs = new List<BuffDef>();
 
         private static bool _aim;
+        private static NetworkUser _aimUser;
+        private static readonly List<NetworkUser> ChaosUsers = new List<NetworkUser>();
+        private static Run _chaosRun;
         private static bool _brainless;
         private static bool _chaos;
         private static bool _advancedInventory;
@@ -49,10 +52,11 @@ namespace RoRCheatPanel.Channel
                 if (impulse != null)
                     harmony.Patch(impulse, transpiler: new HarmonyMethod(typeof(HostVanilla), nameof(NetworkKickVelocity)));
             }
+            PlayerStatsEditor.Install(harmony); StageCleanup.Install();
             var tools = Type.GetType("RoRCheatPanel.UI.Tabs.ToolsTab, RoRCheatPanel");
             var toggles = tools?.GetMethod("DrawToggles", BindingFlags.NonPublic | BindingFlags.Static);
             if (toggles != null)
-                harmony.Patch(toggles, postfix: new HarmonyMethod(typeof(HostVanilla), nameof(DrawNoclipNote)));
+                harmony.Patch(toggles, prefix: new HarmonyMethod(typeof(PlayerEffects), nameof(PlayerEffects.DrawPersistentRows)));
             var spawns = tools?.GetMethod("DrawSpawns", BindingFlags.NonPublic | BindingFlags.Static);
             if (spawns != null)
                 harmony.Patch(spawns, postfix: new HarmonyMethod(typeof(HostVanilla), nameof(DrawTools)));
@@ -65,9 +69,9 @@ namespace RoRCheatPanel.Channel
             var playersDraw = players?.GetMethod("Draw", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
             if (playersDraw != null)
                 harmony.Patch(playersDraw, transpiler: new HarmonyMethod(typeof(HostVanilla), nameof(TidyPlayerAdmin)));
-            var drawUser = players?.GetMethod("DrawUser", BindingFlags.NonPublic | BindingFlags.Static);
+            var drawUser = players?.GetMethod("DrawUser", BindingFlags.NonPublic | BindingFlags.Static); if(drawUser!=null) harmony.Patch(drawUser,prefix:new HarmonyMethod(typeof(StageEffects),nameof(StageEffects.DrawWorldNote)));
             if (drawUser != null)
-                harmony.Patch(drawUser, transpiler: new HarmonyMethod(typeof(HostVanilla), nameof(LabelGuestDrag)), postfix: new HarmonyMethod(typeof(HostVanilla), nameof(DrawRevive)));
+                harmony.Patch(drawUser, transpiler: new HarmonyMethod(typeof(HostVanilla), nameof(LabelGuestDrag)));
 
             var run = Type.GetType("RoRCheatPanel.UI.Tabs.RunTab, RoRCheatPanel");
             var runDraw = run?.GetMethod("Draw", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
@@ -196,16 +200,12 @@ namespace RoRCheatPanel.Channel
                 var current = level == now;
                 var prev = GUI.backgroundColor;
                 if (current)
-                    GUI.backgroundColor = new Color(0.4f, 0.7f, 0.4f);
-                var tip = Tr(
-                    "Поставить карму " + level + ". Только хост, только в забеге.",
-                    "Set karma to " + level + ". Host only, during a run.",
-                    "Poner karma en " + level + ". Solo anfitrión, en una partida.");
+                    GUI.backgroundColor = ThemeButtons.Active();
                 var oldEnabled = GUI.enabled;
                 GUI.enabled = oldEnabled && available;
                 try
                 {
-                    if (GUILayout.Button(new GUIContent(level.ToString(), tip), GUILayout.Width(110f), GUILayout.Height(28f)))
+                    if (GUILayout.Button(level.ToString(), GUILayout.Width(110f), GUILayout.Height(28f)))
                         SetKarma(level);
                 }
                 finally { GUI.enabled = oldEnabled; }
@@ -382,10 +382,13 @@ namespace RoRCheatPanel.Channel
         public static void DrawChaos()
         {
             GUILayout.BeginHorizontal();
-            var next = Toggle(_chaos, _chaos ? Tr("Стоп", "Stop", "Parar") : Tr("Старт", "Start", "Iniciar"), 100f);
+            var next = Toggle(_chaos, _chaos ? Tr("\u0421\u0442\u043e\u043f", "Stop", "Parar") : Tr("\u0425\u0430\u043e\u0441", "Chaos", "Caos"), 100f);
             if (next != _chaos)
             {
                 _chaos = next;
+                ChaosUsers.Clear();
+                _chaosRun = Run.instance;
+                if (next) ChaosUsers.AddRange(PlayerEffects.Selected());
                 _chaosAt = Time.unscaledTime + 20f;
             }
             var remaining = Mathf.Max(0, Mathf.CeilToInt(_chaosAt - Time.unscaledTime));
@@ -403,7 +406,7 @@ namespace RoRCheatPanel.Channel
         private static IEnumerable<CodeInstruction> LabelGuestDrag(IEnumerable<CodeInstruction> instructions)
         {
             var code = new List<CodeInstruction>(instructions);
-            var wrap = AccessTools.Method(typeof(HostVanilla), nameof(PerUserNoclipLabel));
+            var wrap = AccessTools.Method(typeof(HostVanilla), nameof(PerUserNoclipLabel)); foreach(var ins in code) if(ins.operand is MethodInfo m && m.DeclaringType?.FullName=="RoRCheatPanel.PlayerAdmin" && (m.Name=="SetGod"||m.Name=="SetFrozen"||m.Name=="SetNoclip")) ins.operand=AccessTools.Method(typeof(StageEffects),m.Name);
             for (var i = 0; i < code.Count - 1; i++)
             {
                 if (code[i].opcode != OpCodes.Ldstr || !Equals(code[i].operand, "admin_noclip")
@@ -411,8 +414,19 @@ namespace RoRCheatPanel.Channel
                     || method.DeclaringType?.FullName != "RoRCheatPanel.Loc" || method.ReturnType != typeof(string)
                     || (code[i + 1].opcode != OpCodes.Call && code[i + 1].opcode != OpCodes.Callvirt))
                     continue;
-                code.Insert(i + 2, new CodeInstruction(OpCodes.Ldarg_0));
+                var split = new CodeInstruction(OpCodes.Ldarg_0); split.labels.AddRange(code[i].labels); code[i].labels.Clear(); code.Insert(i, split); code.Insert(i+1, new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(HostVanilla), nameof(SplitPlayerRow)))); i+=2; code.Insert(i + 2, new CodeInstruction(OpCodes.Ldarg_0));
                 code.Insert(i + 3, new CodeInstruction(OpCodes.Call, wrap));
+                break;
+            }
+            // Short labels and a 28px height match the other per-player controls.
+            for (int j=0;j<code.Count-1;j++)
+            {
+                if(code[j].opcode!=OpCodes.Ldstr||!Equals(code[j].operand,"heal")||!(code[j+1].operand is MethodInfo loc)||loc.Name!="T")continue;
+                code[j+1].operand=AccessTools.Method(typeof(HostVanilla),nameof(HealLabel));
+                for(int k=j+2;k<Math.Min(code.Count,j+26);k++)
+                {
+                    if(code[k].operand is MethodInfo height&&height.DeclaringType==typeof(GUILayout)&&height.Name=="Height"&&k>0 && code[k-1].opcode==OpCodes.Ldc_R4){code[k-1].operand=28f;break;}
+                }
                 break;
             }
             bool foundTeleport = false;
@@ -427,12 +441,18 @@ namespace RoRCheatPanel.Channel
                 load.labels.AddRange(code[i].labels);
                 code[i].labels.Clear();
                 code.Insert(i++, load);
-                code.Insert(i, new CodeInstruction(OpCodes.Call, goTo));
+                code.Insert(i++, new CodeInstruction(OpCodes.Call, goTo)); code.Insert(i++,new CodeInstruction(OpCodes.Ldarg_0)); code.Insert(i++,new CodeInstruction(OpCodes.Call,AccessTools.Method(typeof(EnemyCloak),nameof(EnemyCloak.DrawToggle)))); code.Insert(i++,new CodeInstruction(OpCodes.Ldarg_0)); code.Insert(i++,new CodeInstruction(OpCodes.Call,AccessTools.Method(typeof(HostVanilla),nameof(DrawRevive)))); code.Insert(i++,new CodeInstruction(OpCodes.Ldarg_0)); code.Insert(i++,new CodeInstruction(OpCodes.Call,AccessTools.Method(typeof(GuestFlight),nameof(GuestFlight.DrawUserToggle)))); code.Insert(i+1,new CodeInstruction(OpCodes.Ldarg_0));code.Insert(i+2,new CodeInstruction(OpCodes.Call,AccessTools.Method(typeof(GuestFlight),nameof(GuestFlight.DrawUserSpeed)))); code.Insert(i+3,new CodeInstruction(OpCodes.Ldarg_0));code.Insert(i+4,new CodeInstruction(OpCodes.Call,AccessTools.Method(typeof(PlayerEffects),nameof(PlayerEffects.DrawWorldInfinite))));
                 break;
             }
             return code;
         }
 
+        private static string HealLabel(string unused)=>Tr("\u0425\u0438\u043b","Heal","Curar");
+        private static void SplitPlayerRow(NetworkUser user)
+        {
+            var local=LocalUserManager.GetFirstLocalUser();
+            if(user!=null && (local==null || user!=local.currentNetworkUser)){GUILayout.EndHorizontal(); GUILayout.BeginHorizontal();}
+        }
         private static void DrawGoToUser(NetworkUser user)
         {
             var local = LocalUserManager.GetFirstLocalUser();
@@ -453,6 +473,14 @@ namespace RoRCheatPanel.Channel
             bool suppress = false;
             var hidden = AccessTools.Method(typeof(HostVanilla), nameof(SkipAdminButton));
             RemoveChatRow(code);
+            bool afterHeal=false;
+            for(int j=0;j<code.Count;j++)
+            {
+                if(code[j].operand is MethodInfo heal && heal.DeclaringType?.FullName=="RoRCheatPanel.GameUtil" && heal.Name=="HealFull") afterHeal=true;
+                if(!afterHeal || !(code[j].operand is MethodInfo end) || end.DeclaringType!=typeof(GUILayout) || end.Name!="EndHorizontal") continue;
+                var call=new CodeInstruction(OpCodes.Call,AccessTools.Method(typeof(HostVanilla),nameof(DrawPlayersRevive)));
+                call.labels.AddRange(code[j].labels);code[j].labels.Clear();code.Insert(j,call);break;
+            }
             for (var i = 0; i < code.Count; i++)
             {
                 if (code[i].opcode == OpCodes.Ldstr)
@@ -496,7 +524,7 @@ namespace RoRCheatPanel.Channel
         }
 
         private static string GodLabel() => Tr("\u0411\u0435\u0441\u0441\u043c\u0435\u0440\u0442\u0438\u0435", "Godmode", "Invulnerable");
-        private static string NoclipLabel() => Tr("\u041f\u043e\u043b\u0451\u0442 (\u0445\u043e\u0441\u0442)", "Noclip (host)", "Vuelo (host)");
+        private static string NoclipLabel() => Tr("Noclip (\u0445\u043e\u0441\u0442)", "Noclip (host)", "Noclip (host)");
         private static string DragLabel() => Tr("\u0422\u044f\u0433\u0430", "Host drag", "Arrastre");
 
         private static void LocalizeToggleName(ref string label, ref float width)
@@ -538,7 +566,7 @@ namespace RoRCheatPanel.Channel
 
         private static void DrawNoclipNote()
         {
-            GuestFlight.DrawToggle();
+            StageEffects.DrawToolsNote(); GuestFlight.DrawToggle();
             GUILayout.Label(Tr(
                 "\u041f\u043e\u043b\u0451\u0442 (\u0445\u043e\u0441\u0442) \u2014 \u0442\u043e\u043b\u044c\u043a\u043e \u0434\u043b\u044f \u0445\u043e\u0441\u0442\u0430. \u0422\u044f\u0433\u0430 \u0432 \u0418\u0433\u0440\u043e\u043a\u0430\u0445 \u043f\u0435\u0440\u0435\u043c\u0435\u0449\u0430\u0435\u0442 \u0433\u043e\u0441\u0442\u044f \u043f\u043e\u0432\u0442\u043e\u0440\u043d\u044b\u043c\u0438 \u0442\u0435\u043b\u0435\u043f\u043e\u0440\u0442\u0430\u043c\u0438; \u0441\u0442\u043e\u043b\u043a\u043d\u043e\u0432\u0435\u043d\u0438\u044f \u0433\u043e\u0441\u0442\u044f \u043e\u0441\u0442\u0430\u044e\u0442\u0441\u044f.",
                 "Noclip (host) only affects the host. Host drag in Players uses repeated teleports; guest collision remains.",
@@ -547,20 +575,17 @@ namespace RoRCheatPanel.Channel
 
         private static void DrawTools()
         {
-            DrawReviveAll();
-            _advancedInventory = Toggle(_advancedInventory,
-                Tr("Дополнительно: инвентарь", "Advanced: inventory", "Avanzado: inventario"), 215f);
-            if (_advancedInventory)
-                DrawInventory();
-            DrawEnemies();
+
+            DrawInventory();
+            DrawEnemies(); StageCleanup.Draw(Tr);
             DrawDebug();
         }
 
-        private static void DrawRevive(NetworkUser user)
+        internal static void DrawRevive(NetworkUser user)
         {
             if (user == null)
                 return;
-            if (!GUILayout.Button(Tr("Воскресить", "Revive", "Revivir"), GUILayout.Height(26f)))
+            if (!GUILayout.Button(Tr("Воскресить", "Revive", "Revivir"), GUILayout.Width(100f), GUILayout.Height(28f)))
                 return;
             if (!Dead(user))
             {
@@ -571,6 +596,14 @@ namespace RoRCheatPanel.Channel
             ReviveOne(user, true);
         }
 
+        private static void DrawPlayersRevive()
+        {
+            var label=Tr("\u0412\u043e\u0441\u043a\u0440\u0435\u0441\u0438\u0442\u044c \u0432\u0441\u0435\u0445", "Players Revive", "Revivir jugadores");
+            var tip=Tr("\u0412\u043e\u0441\u043a\u0440\u0435\u0441\u0438\u0442\u044c \u0432\u0441\u0435\u0445 \u043f\u043e\u0433\u0438\u0431\u0448\u0438\u0445 \u0438\u0433\u0440\u043e\u043a\u043e\u0432.", "Revive every dead player.", "Revive a todos los jugadores muertos.");
+            if(GUILayout.Button(new GUIContent(label,tip),GUILayout.Height(28f))) ReviveAll(); EnemyCloak.DrawAllToggle();
+            if(GUILayout.Button(new GUIContent(Tr("\u0412\u0441\u0435\u0445 \u043a\u043e \u043c\u043d\u0435","All to me","Todos a mi"),Tr("\u0422\u0435\u043b\u0435\u043f\u043e\u0440\u0442 \u0432\u0441\u0435\u0445 \u0438\u0433\u0440\u043e\u043a\u043e\u0432, \u043d\u0435\u0437\u0430\u0432\u0438\u0441\u0438\u043c\u043e \u043e\u0442 \u0432\u044b\u0431\u043e\u0440\u0430.","Teleport all players to you, ignoring the selection.","Teletransporta a todos, sin importar la seleccion.")),GUILayout.Height(28f))) Call("TeleportAllToLocal");
+            if(GUILayout.Button(new GUIContent(Tr("\u0412\u044b\u0431\u0440\u0430\u043d\u043d\u044b\u0445 \u043a\u043e \u043c\u043d\u0435","Selected to me","Elegidos a mi"),Tr("\u0422\u043e\u043b\u044c\u043a\u043e \u043e\u0442\u043c\u0435\u0447\u0435\u043d\u043d\u044b\u0435 \u0438\u0433\u0440\u043e\u043a\u0438.","Teleport only selected players.","Teletransporta solo a los elegidos.")),GUILayout.Height(28f))) Call("TeleportSelectedToLocal");
+        }
         private static void DrawReviveAll()
         {
             GUILayout.BeginVertical(GUI.skin.box);
@@ -583,7 +616,7 @@ namespace RoRCheatPanel.Channel
         private static void DrawInventory()
         {
             GUILayout.BeginVertical(GUI.skin.box);
-            GUILayout.Label(Tr("Инвентарь", "Inventory", "Inventario"));
+            GUILayout.Label(Tr("\u0414\u043e\u043f\u043e\u043b\u043d\u0438\u0442\u0435\u043b\u044c\u043d\u043e \u2014 \u0438\u043d\u0432\u0435\u043d\u0442\u0430\u0440\u044c", "Advanced - Inventory", "Avanzado - Inventario"));
             Note(Tr(
                 "Предметы выбранного игрока. «Снять» и «Задать стак» меняют число. «Копировать» отдаёт вещи первого остальным. «Обменять» меняет инвентари двух первых.",
                 "Items of the selected player. Remove and Set stack change the count. Copy gives the first player's items to the others. Swap exchanges the first two inventories.",
@@ -635,6 +668,12 @@ namespace RoRCheatPanel.Channel
                         aim = false;
                 }
 
+                if (aim && !_aim)
+                {
+                    _aimUser = null;
+                    foreach (var user in Users("Targets")) { _aimUser = user; break; }
+                }
+                else if (!aim) _aimUser = null;
                 _aim = aim;
                 _brainless = brain;
                 if (!_brainless)
@@ -648,7 +687,7 @@ namespace RoRCheatPanel.Channel
                 SetEnemyTeam(TeamIndex.Monster);
             if (GUILayout.Button(Tr("Дождь боссов", "Boss rain", "Lluvia de jefes"), GUILayout.Width(150f), GUILayout.Height(28f)))
                 MonsterSpawn.RainBosses(6);
-            GUILayout.EndHorizontal();
+            GUILayout.EndHorizontal(); NoEnemySpawn.DrawOpen();
             GUILayout.EndVertical();
         }
 
@@ -1016,14 +1055,7 @@ namespace RoRCheatPanel.Channel
         {
             if (!_aim || CurrentEnemy == null)
                 return;
-            CharacterBody victim = null;
-            foreach (var user in Users("Targets"))
-            {
-                victim = user.GetCurrentBody();
-                if (victim != null)
-                    break;
-            }
-
+            CharacterBody victim = _aimUser != null ? _aimUser.GetCurrentBody() : null;
             if (victim == null || victim.teamComponent == null)
                 return;
             var ais = InstanceTracker.GetInstancesList<BaseAI>();
@@ -1146,11 +1178,21 @@ namespace RoRCheatPanel.Channel
 
         private static void TickChaos()
         {
-            if (!_chaos || Run.instance == null)
+            if (!_chaos) return;
+            ChaosUsers.RemoveAll(user => user == null);
+            if (!ReferenceEquals(_chaosRun, Run.instance) || Run.instance == null || ChaosUsers.Count == 0)
+            {
+                _chaos = false;
+                ChaosUsers.Clear();
                 return;
+            }
             if (Time.unscaledTime < _chaosAt)
                 return;
             _chaosAt = Time.unscaledTime + 20f;
+            var previousTargets = PlayerEffects.ScopedTargets;
+            PlayerEffects.ScopedTargets = ChaosUsers;
+            try
+            {
             switch (UnityEngine.Random.Range(0, 7))
             {
                 case 0:
@@ -1175,6 +1217,8 @@ namespace RoRCheatPanel.Channel
                     ToggleSharedTeam();
                     break;
             }
+            }
+            finally { PlayerEffects.ScopedTargets = previousTargets; }
         }
 
         private static void ChaosItems()
@@ -1551,7 +1595,7 @@ namespace RoRCheatPanel.Channel
         {
             var prev = GUI.backgroundColor;
             if (value)
-                GUI.backgroundColor = new Color(0.42f, 0.72f, 0.48f);
+                GUI.backgroundColor = ThemeButtons.Active();
             var clicked = width > 0f
                 ? GUILayout.Button(label, GUILayout.Width(width), GUILayout.Height(26f))
                 : GUILayout.Button(label, GUILayout.Height(26f));

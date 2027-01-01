@@ -20,6 +20,7 @@ namespace RoRCheatPanel.Channel
         private static readonly Dictionary<string, GameObject> OriginalBodies = new Dictionary<string, GameObject>();
         private static Vector2 _funScroll;
         private static readonly Dictionary<int, string> IntBuffers = new Dictionary<int, string>();
+        private static readonly Dictionary<int,int> IntLastValues = new Dictionary<int,int>();
         private static readonly List<GameObject> FireworkPrefabs = new List<GameObject>();
         private static bool _fireworksSearched;
 
@@ -80,6 +81,8 @@ namespace RoRCheatPanel.Channel
             if (intField != null)
                 harmony.Patch(intField, prefix: new HarmonyMethod(typeof(FunExtras), nameof(DrawIntField)));
 
+            var itemsDraw=Type.GetType("RoRCheatPanel.UI.Tabs.ItemsTab, RoRCheatPanel")?.GetMethod("Draw",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Static);
+            if(itemsDraw!=null) harmony.Patch(itemsDraw,transpiler:new HarmonyMethod(typeof(FunExtras),nameof(SeparateLootActions)));
             var give = GiveMoneyMethod();
             if (give != null)
             {
@@ -113,9 +116,25 @@ namespace RoRCheatPanel.Channel
             }
         }
 
+        private static IEnumerable<CodeInstruction> SeparateLootActions(IEnumerable<CodeInstruction> instructions)
+        {
+            var spacer = AccessTools.Method(typeof(GUILayout),nameof(GUILayout.Space),new[]{typeof(float)});
+            foreach(var ins in instructions)
+            {
+                if(ins.opcode==OpCodes.Ldstr && Equals(ins.operand,"give_visible"))
+                {
+                    var add=new CodeInstruction(OpCodes.Ldc_R4,12f);
+                    add.labels.AddRange(ins.labels);ins.labels.Clear();
+                    yield return add;
+                    yield return new CodeInstruction(OpCodes.Call,spacer);
+                }
+                yield return ins;
+            }
+        }
+
         private static bool DrawIntField(string label, int value, int min, int max, int id, ref int __result)
         {
-            if (!IntBuffers.TryGetValue(id, out var text))
+            if (!IntBuffers.TryGetValue(id, out var text) || !IntLastValues.TryGetValue(id,out var last) || last!=value)
                 text = value.ToString();
 
             var button = new GUIStyle(GUI.skin.button)
@@ -127,11 +146,9 @@ namespace RoRCheatPanel.Channel
                 padding = new RectOffset(0, 0, 0, 0)
             };
 
+            if(id==1) GUILayout.FlexibleSpace();
             GUILayout.BeginHorizontal();
-            GUILayout.Label(label, GUILayout.Width(90f), GUILayout.Height(24f));
-            text = GUILayout.TextField(text ?? "", GUILayout.Width(128f), GUILayout.Height(24f));
-            if (int.TryParse(text, out var parsed))
-                value = Mathf.Clamp(parsed, min, max);
+            if(id!=1 && label!=L("qty"))GUILayout.Label(label, GUILayout.Width(90f), GUILayout.Height(24f));
             if (GUILayout.Button("-", button))
             {
                 value = Mathf.Max(min, value - 1);
@@ -142,6 +159,9 @@ namespace RoRCheatPanel.Channel
                 value = Mathf.Min(max, value + 1);
                 text = value.ToString();
             }
+            text = GUILayout.TextField(text ?? "", GUILayout.Width(72f), GUILayout.Height(24f));
+            if (int.TryParse(text, out var parsed))
+                value = Mathf.Clamp(parsed, min, max);
             if (id == 20 || id == 21 || id == 22)
             {
                 var give = new GUIStyle(GUI.skin.button)
@@ -155,10 +175,10 @@ namespace RoRCheatPanel.Channel
                 if (GUILayout.Button(caption, give))
                     ApplyMoney(id, value);
             }
-            GUILayout.FlexibleSpace();
+            if(id!=1) GUILayout.FlexibleSpace();
             GUILayout.EndHorizontal();
 
-            IntBuffers[id] = text;
+            IntBuffers[id] = text; IntLastValues[id]=value;
             __result = value;
             return false;
         }
@@ -359,7 +379,7 @@ namespace RoRCheatPanel.Channel
 
         private static void AfterBoss()
         {
-            SetRuntime("Disco", false);
+
             if (_bossScaleSaved)
                 SetRuntime("BodyScale", _bossScale);
         }
@@ -369,7 +389,7 @@ namespace RoRCheatPanel.Channel
             if (EliteByUser.Count == 0)
                 return;
             EnsureElites();
-            foreach (var user in Enumerate("Targets"))
+            foreach (var user in Enumerate("AllUsers"))
             {
                 if (!EliteByUser.TryGetValue(Key(user), out var kind) || kind == 0)
                     continue;
@@ -409,18 +429,13 @@ namespace RoRCheatPanel.Channel
             if (GUILayout.Button(ActionName("salute"), GUILayout.Height(28f)))
                 Salute();
             GUILayout.EndHorizontal();
-            if (GUILayout.Button(ActionName("reset"), GUILayout.Height(28f)))
-                ResetChaos();
+            PodRain.Draw(Tr,Toast);
+
         }
 
         private static void EliteButton(int kind, string label, Color color)
         {
-            var prev = GUI.backgroundColor;
-            if (TargetsHave(kind))
-                GUI.backgroundColor = color;
-            if (GUILayout.Button(label, GUILayout.Height(28f)))
-                ToggleElite(kind);
-            GUI.backgroundColor = prev;
+            if(ThemeButtons.EliteButton(label,kind,TargetsHave(kind))) ToggleElite(kind);
         }
 
         private static void ToggleElite(int kind)
@@ -572,13 +587,14 @@ namespace RoRCheatPanel.Channel
                 restored++;
             }
 
-            SetRuntime("Disco", false);
+
             SetRuntime("GodMode", false);
+            PlayerEffects.ResetSelected();
             SetRuntime("LowGravity", false);
             SetRuntime("DrunkCamera", false);
             SetRuntime("ThirdPerson", false);
             SetRuntime("Fov", 60f);
-            SetRuntime("BodyScale", 1f);
+            SetRuntime("BodyScale", 1f); LocalVisualEffects.SetSelectedScale(1f);
             ChannelPlugin.AcceptDistance(8f);
             ClearElites();
 

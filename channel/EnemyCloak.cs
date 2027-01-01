@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
 using HarmonyLib;
 using RoR2;
 using RoR2.CharacterAI;
@@ -12,16 +13,18 @@ namespace RoRCheatPanel.Channel
     internal static class EnemyCloak
     {
         private static readonly HashSet<CharacterBody> Applied = new HashSet<CharacterBody>();
+        private static readonly HashSet<CharacterBody> OwnedBuff = new HashSet<CharacterBody>();
         private static readonly List<CharacterBody> Drop = new List<CharacterBody>();
         private static readonly FieldInfo CurrentEnemy = AccessTools.Field(typeof(BaseAI), "<currentEnemy>k__BackingField");
         private static readonly FieldInfo CustomEnemy = AccessTools.Field(typeof(BaseAI), "<customTarget>k__BackingField");
-        private static BepInEx.Configuration.ConfigEntry<bool> _enabled;
+        private static readonly HashSet<NetworkUser> Enabled = new HashSet<NetworkUser>();
+        private static Run _run;
         private static MethodInfo _targets;
         private static MethodInfo _toggle;
 
         public static void Install(Harmony harmony, BepInEx.Configuration.ConfigFile file)
         {
-            _enabled = file.Bind("Cheats", "Unseen", false, "Hostile monsters do not target the selected players.");
+
             var util = Type.GetType("RoRCheatPanel.GameUtil, RoRCheatPanel");
             _targets = util?.GetMethod("Targets", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
             var helpers = Type.GetType("RoRCheatPanel.UI.UiHelpers, RoRCheatPanel");
@@ -31,11 +34,6 @@ namespace RoRCheatPanel.Channel
                 null,
                 new[] { typeof(string), typeof(bool), typeof(float) },
                 null);
-
-            var tools = Type.GetType("RoRCheatPanel.UI.Tabs.ToolsTab, RoRCheatPanel");
-            var draw = tools?.GetMethod("DrawToggles", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
-            if (draw != null)
-                harmony.Patch(draw, postfix: new HarmonyMethod(typeof(EnemyCloak), nameof(DrawToggle)));
 
             var search = AccessTools.Method(typeof(BullseyeSearch), nameof(BullseyeSearch.GetResults));
             if (search != null)
@@ -47,10 +45,11 @@ namespace RoRCheatPanel.Channel
             if (!NetworkServer.active)
                 return;
 
+            EnsureRun();
             var want = new HashSet<CharacterBody>();
-            if (_enabled != null && _enabled.Value)
+            if (Run.instance != null)
             {
-                foreach (var user in Users(_targets))
+                foreach (var user in Enabled)
                 {
                     var body = user != null ? user.GetCurrentBody() : null;
                     if (body == null)
@@ -74,29 +73,82 @@ namespace RoRCheatPanel.Channel
                 ReleaseAggro(want);
         }
 
-        private static void DrawToggle()
+        private static void EnsureRun()
         {
-            var on = _enabled != null && _enabled.Value;
-            GUILayout.BeginHorizontal("box");
-            var next = on;
-            if (_toggle != null && _toggle.Invoke(null, new object[] { Label(), on, 190f }) is bool pressed)
-                next = pressed;
-            GUILayout.Label(Help());
-            GUILayout.EndHorizontal();
-            if (_enabled != null && next != on)
+            if (!ReferenceEquals(_run, Run.instance))
             {
-                _enabled.Value = next;
-                Tick();
+                Enabled.Clear();
+                _run = Run.instance;
+            }
+            Enabled.RemoveWhere(user => user == null);
+        }
+
+        private static IEnumerable<CodeInstruction> InsertRow(IEnumerable<CodeInstruction> instructions)
+        {
+            var draw = AccessTools.Method(typeof(EnemyCloak), nameof(DrawToggle));
+            foreach (var ins in instructions)
+            {
+                if (ins.operand is MethodInfo method && method.DeclaringType == typeof(GUILayout) && method.Name == "EndVertical")
+                {
+                    var load = new CodeInstruction(OpCodes.Ldarg_0);
+                    load.labels.AddRange(ins.labels);
+                    ins.labels.Clear();
+                    yield return load;
+                    yield return new CodeInstruction(OpCodes.Call, draw);
+                }
+                yield return ins;
             }
         }
 
-        private static void Ensure(CharacterBody body)
+        internal static void DrawAllToggle()
+        {
+            EnsureRun();
+            var method=Type.GetType("RoRCheatPanel.GameUtil, RoRCheatPanel")?.GetMethod("AllUsers",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Static);
+            var users=new List<NetworkUser>(Users(method));
+            bool on=users.Count>0 && users.TrueForAll(u=>Enabled.Contains(u));
+            var previous=GUI.backgroundColor;if(on)GUI.backgroundColor=ThemeButtons.Active();
+            var label=Lang()=="En"?"All Invisible":Lang()=="Es"?"Todos invisibles":"\u041d\u0435\u0432\u0438\u0434\u0438\u043c\u043e\u0441\u0442\u044c \u0432\u0441\u0435\u043c";
+            var tip=Lang()=="En"?"Toggle invisibility for all current players, regardless of selection.":Lang()=="Es"?"Activa o desactiva la invisibilidad de todos los jugadores.":"\u0412\u043a\u043b\u044e\u0447\u0438\u0442\u044c \u0438\u043b\u0438 \u0432\u044b\u043a\u043b\u044e\u0447\u0438\u0442\u044c \u043d\u0435\u0432\u0438\u0434\u0438\u043c\u043e\u0441\u0442\u044c \u0432\u0441\u0435\u043c.";
+            if(GUILayout.Button(new GUIContent(label,tip),GUILayout.Height(28f)) && NetworkServer.active && Run.instance!=null)
+            {
+                foreach(var user in users){if(on)Enabled.Remove(user);else Enabled.Add(user);StageEffects.Mark(user,"Invisible",!on);}
+                Tick();
+            }
+            GUI.backgroundColor=previous;
+        }
+                internal static void DrawPersistent(NetworkUser user)
+        {
+            if(user==null)return;EnsureRun();bool on=Enabled.Contains(user),temp=on&&StageEffects.IsTemporary(user,"Invisible");var old=GUI.backgroundColor;if(on)GUI.backgroundColor=ThemeButtons.Active();
+            if(GUILayout.Button(StageEffects.Tr("\u041d\u0435\u0432\u0438\u0434\u0438\u043c\u043e\u0441\u0442\u044c","Invisible","Invisible")+(temp?" *":""),GUILayout.Height(28f)))
+            {StageEffects.Mark(user,"Invisible",false);if(on&&!temp)Enabled.Remove(user);else Enabled.Add(user);Tick();}
+            GUI.backgroundColor=old;
+        }
+        internal static void DrawToggle(NetworkUser user)
+        {
+            if (user == null || !NetworkServer.active) return;
+            EnsureRun();
+            var on = Enabled.Contains(user);
+            var previous = GUI.backgroundColor;
+            if (on) GUI.backgroundColor = ThemeButtons.Active();
+            var label = Lang()=="En" ? "Invisible" : Lang()=="Es" ? "Invisible" : "\u041d\u0435\u0432\u0438\u0434\u0438\u043c\u043e\u0441\u0442\u044c";
+            var tip = Lang()=="En" ? "Enemies ignore this player only." : Lang()=="Es" ? "Los enemigos ignoran solo a este jugador." : "\u0412\u0440\u0430\u0433\u0438 \u0438\u0433\u043d\u043e\u0440\u0438\u0440\u0443\u044e\u0442 \u0442\u043e\u043b\u044c\u043a\u043e \u044d\u0442\u043e\u0433\u043e \u0438\u0433\u0440\u043e\u043a\u0430.";
+            var clicked=GUILayout.Button(new GUIContent(label,tip), GUILayout.Width(112f), GUILayout.Height(28f));
+            GUI.backgroundColor=previous;
+            if (!clicked) return;
+            if (on) Enabled.Remove(user); else Enabled.Add(user); StageEffects.Mark(user,"Invisible",!on);
+            Tick();
+        }
+
+        internal static void Expire(NetworkUser user){Enabled.Remove(user);} private static void Ensure(CharacterBody body)
         {
             var cloak = RoR2Content.Buffs.Cloak;
             if (cloak == null || body == null)
                 return;
-            if (!Applied.Contains(body) || !body.HasBuff(cloak))
+            if (!body.HasBuff(cloak))
+            {
                 body.AddBuff(cloak);
+                OwnedBuff.Add(body);
+            }
             Applied.Add(body);
         }
 
@@ -104,7 +156,7 @@ namespace RoRCheatPanel.Channel
         {
             Applied.Remove(body);
             var cloak = RoR2Content.Buffs.Cloak;
-            if (body != null && cloak != null && body.HasBuff(cloak))
+            if (OwnedBuff.Remove(body) && body != null && cloak != null && body.HasBuff(cloak))
                 body.RemoveBuff(cloak);
         }
 

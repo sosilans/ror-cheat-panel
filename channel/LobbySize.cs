@@ -27,7 +27,7 @@ namespace RoRCheatPanel.Channel
                 return;
             }
 
-            harmony.Patch(draw, prefix: new HarmonyMethod(typeof(LobbySize), nameof(DrawBox)));
+            // Drawn inside the Tools scroll view by ScrollAnchor.BeginTab.
 
             var server = typeof(RoR2.Networking.NetworkManagerSystem).GetMethod(
                 "OnStartServer",
@@ -57,7 +57,7 @@ namespace RoRCheatPanel.Channel
                 _waitSlots = !WriteSlots();
         }
 
-        private static void DrawBox()
+        internal static void DrawBox()
         {
             if (!_drawn)
             {

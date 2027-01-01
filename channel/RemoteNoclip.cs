@@ -13,7 +13,7 @@ namespace RoRCheatPanel.Channel
         private static readonly HashSet<CharacterBody> Flying = new HashSet<CharacterBody>();
         private static MethodInfo _allUsers;
         private static MethodInfo _isNoclip;
-        private static FieldInfo _speed;
+        private static FieldInfo _speed,_localNoclip; private static MethodInfo _toggleLocal;
 
         public static void Install(Harmony harmony)
         {
@@ -21,6 +21,15 @@ namespace RoRCheatPanel.Channel
             var admin = Type.GetType("RoRCheatPanel.PlayerAdmin, RoRCheatPanel");
             var util = Type.GetType("RoRCheatPanel.GameUtil, RoRCheatPanel");
             _speed = runtime?.GetField("NoclipSpeed", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+            _localNoclip = runtime?.GetField("Noclip",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Static);
+            _toggleLocal = runtime?.GetMethod("ToggleNoclip",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Static);
+            var set=admin?.GetMethod("SetNoclip",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Static);
+            var get=admin?.GetMethod("IsNoclip",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Static);
+            if(_toggleLocal!=null) harmony.Patch(_toggleLocal,prefix:new HarmonyMethod(typeof(RemoteNoclip),nameof(ClearTemporaryNoclip))); if(_localNoclip!=null && _toggleLocal!=null && set!=null && get!=null)
+            {
+                harmony.Patch(set,prefix:new HarmonyMethod(typeof(RemoteNoclip),nameof(SetUnifiedLocal)));
+                harmony.Patch(get,prefix:new HarmonyMethod(typeof(RemoteNoclip),nameof(GetUnifiedLocal)));
+            }
             _allUsers = util?.GetMethod("AllUsers", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
             _isNoclip = admin?.GetMethod("IsNoclip", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
 
@@ -47,6 +56,18 @@ namespace RoRCheatPanel.Channel
                 harmony.Patch(teleport, postfix: new HarmonyMethod(typeof(RemoteNoclip), nameof(ReplicateTeleport)));
         }
 
+        private static void ClearTemporaryNoclip(){var u=LocalUserManager.GetFirstLocalUser()?.currentNetworkUser;StageEffects.Mark(u,"SetNoclip",false);if(!LocalNoclipOn()&&u!=null){GuestFlight.Expire(u);StageEffects.Mark(u,"Fly",false);}} internal static void SetLocal(bool on){if(LocalNoclipOn()!=on)_toggleLocal?.Invoke(null,null);} internal static bool LocalNoclipOn()=>_localNoclip?.GetValue(null) is bool value&&value;
+        private static bool GetUnifiedLocal(NetworkUser user,ref bool __result)
+        {
+            if(user==null||!IsLocal(user))return true;
+            __result=LocalNoclipOn();return false;
+        }
+        private static bool SetUnifiedLocal(NetworkUser user,bool on)
+        {
+            if(user==null||!IsLocal(user))return true;
+            if(LocalNoclipOn()!=on)_toggleLocal?.Invoke(null,null);
+            return false;
+        }
         private static void ReplicateTeleport(CharacterBody body, Vector3 targetFootPosition, bool forceOutOfVehicle)
         {
             if (!NetworkServer.active || body == null)

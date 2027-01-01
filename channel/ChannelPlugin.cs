@@ -19,11 +19,11 @@ namespace RoRCheatPanel.Channel
     public sealed class ChannelPlugin : BaseUnityPlugin
     {
         public const string PluginGuid = "com.rorcheatpanel.channel";
-        public const string PluginName = "RoR Cheat Panel Channel";
-        public const string PluginVersion = "1.0.57";
+        public const string PluginName = "Silans RoR Admin Panel Channel";
+        public const string PluginVersion = "1.0.59";
         public const string YoutubeUrl = "https://www.youtube.com/@Silans";
         public const string SiteUrl = "https://ror-cheat-panel.netlify.app";
-        public const string ShownVersion = "1.2";
+        public const string ShownVersion = "1.2.2";
 
         private const int FlattenFrames = 24;
 
@@ -98,13 +98,16 @@ namespace RoRCheatPanel.Channel
             var harmony = new Harmony(PluginGuid);
             Safe("opacity", BindPanelOpacity);
             Safe("spawn", () => MonsterSpawn.Install(harmony));
+            Safe("preset editor", () => PresetEditor.Install(harmony));
             Safe("about", () => PatchAboutTab(harmony));
             Safe("theme portraits", () => ThemePortraits.Install(harmony));
+            Safe("guest permissions", () => DelegatedAccess.Install(harmony));
+            Safe("theme buttons", () => ThemeButtons.Install(harmony));
             Safe("extras", () => FunExtras.Install(harmony));
             Safe("survivors", () => SurvivorGrid.Install(harmony));
             Safe("tips", () => ButtonTips.Install(harmony));
             Safe("lobby", () => LobbySize.Install(harmony));
-            Safe("chrome", () => PanelChrome.Install(harmony));
+            Safe("quick hotkeys", () => QuickHotkeys.Bind(Config)); Safe("chrome", () => PanelChrome.Install(harmony));
             Safe("menu", () => MenuTidy.Install(harmony));
             Safe("fixes", () => PanelFixes.Install(harmony));
             Safe("noclip", () => RemoteNoclip.Install(harmony));
@@ -112,7 +115,7 @@ namespace RoRCheatPanel.Channel
             Safe("lists", () => ListFavorites.Install(harmony));
             Safe("character persistence", () => CharacterPersistence.Install(harmony));
             Safe("artifacts", () => IconWarmup.Install(harmony));
-            Safe("host", () => HostVanilla.Install(harmony));
+            Safe("host", () => HostVanilla.Install(harmony)); Safe("no enemy spawn", () => NoEnemySpawn.Install(harmony));
             Safe("effect notifications", () => EffectNotifications.Install(harmony));
             Safe("local visual effects", () => LocalVisualEffects.Install(harmony));
             Safe("drunk", () => PatchDrunkRemoval(harmony));
@@ -120,6 +123,7 @@ namespace RoRCheatPanel.Channel
             Safe("window", () => PatchWindowAlpha(harmony));
             Safe("toast", () => PatchToast(harmony));
             Safe("god", () => PatchGodMode(harmony));
+            Safe("player effects", () => PlayerEffects.Install(harmony)); Safe("scroll anchoring", () => ScrollAnchor.Install(harmony));
             Safe("tick", () => Patch(harmony, "RoRCheatPanel.CheatRuntime", "Tick", nameof(AfterRuntimeTick)));
             Safe("camera pin", () => PatchPrefix(harmony, "RoRCheatPanel.CheatRuntime", "ClearCameraOverlay", nameof(SkipDrunkPositionPin)));
             Safe("camera restore", () => Patch(harmony, "RoRCheatPanel.CheatRuntime", "RestoreCamera", nameof(AfterRestoreCamera)));
@@ -562,18 +566,34 @@ namespace RoRCheatPanel.Channel
         {
             var endScroll = AccessTools.Method(typeof(GUILayout), "EndScrollView", Type.EmptyTypes);
             var footer = AccessTools.Method(typeof(ChannelPlugin), nameof(DrawSettingsFooter));
+            int sections=0;string pending="";
+            var endVertical=AccessTools.Method(typeof(GUILayout),"EndVertical",Type.EmptyTypes);
             foreach (var ins in instructions)
             {
-                if (ins.opcode == OpCodes.Ldstr && ins.operand as string == "RoR Cheat Panel  3.6.3")
-                    ins.operand = "RoR Cheat Panel  " + ShownVersion;
+                if(ins.opcode==OpCodes.Ldstr&&ins.operand is string key)
+                {
+                    if(key=="RoR Cheat Panel  3.6.3")ins.operand="Silans RoR Admin Panel  "+ShownVersion;
+                    if(key=="about_desc"||key=="hover_hint"||key=="catalog_help")pending=key;
+                }
+                if(pending=="about_desc"&&ins.operand is MethodInfo loc&&loc.DeclaringType?.FullName=="RoRCheatPanel.Loc"&&loc.Name=="T")
+                {ins.operand=AccessTools.Method(typeof(ChannelPlugin),nameof(ShortAbout));pending="";}
+                if((pending=="hover_hint"||pending=="catalog_help")&&ins.operand is MethodInfo label&&label.DeclaringType==typeof(GUILayout)&&label.Name=="Label")
+                {
+                    var args=label.GetParameters();if(args.Length==2&&args[0].ParameterType==typeof(string)&&args[1].ParameterType==typeof(GUILayoutOption[]))ins.operand=AccessTools.Method(typeof(ChannelPlugin),nameof(SkipAboutLabel));pending="";
+                }
                 if (endScroll != null && ins.Calls(endScroll))
                     yield return new CodeInstruction(OpCodes.Call, footer);
                 yield return ins;
+                if(endVertical!=null&&ins.Calls(endVertical)&&++sections==2)
+                    yield return new CodeInstruction(OpCodes.Call,AccessTools.Method(typeof(DelegatedAccess),nameof(DelegatedAccess.Draw)));
             }
         }
 
-        private static void DrawSettingsFooter()
+        private static string ShortAbout(string ignored)=>StageEffects.Tr("RoR Cheat Panel \u0434\u043b\u044f Risk of Rain 2 1.4.1","RoR Cheat Panel for Risk of Rain 2 1.4.1","RoR Cheat Panel para Risk of Rain 2 1.4.1"); private static void SkipAboutLabel(string text,GUILayoutOption[] options){} private static void DrawSettingsFooter()
         {
+            MenuTidy.DrawPanelDisco();
+
+            UpdateChecker.Draw();
             DrawOpacitySlider();
             if (!PanelChrome.HotkeysReplaced)
                 PanelChrome.DrawHotkeys();
@@ -641,13 +661,16 @@ namespace RoRCheatPanel.Channel
 
         private void Update()
         {
-            HoldMouseWhilePanelOpen();
+            PodRain.Tick(); QuickHotkeys.Tick(); HoldMouseWhilePanelOpen();
             HoldLookSensitivity();
             if (ReadBool(ThirdPersonField))
                 ThirdPersonField.SetValue(null, false);
             TrackThirdPerson();
             TickSeat();
             LobbySize.Tick();
+            DelegatedAccess.Tick();
+            GuestFlight.TickClient();
+            UpdateChecker.Tick();
             PanelFixes.TickNames();
             IconWarmup.Tick();
             SyncDistanceToggle();
@@ -739,39 +762,65 @@ namespace RoRCheatPanel.Channel
             FlattenLocal();
         }
 
+        private static CharacterBody _fpHiddenBody;
+        private static readonly Dictionary<Renderer,bool> _fpHidden = new Dictionary<Renderer,bool>();
         internal static void SetFirstPerson(bool enabled)
         {
-            FirstPerson = enabled;
-            DistanceDriven = false;
-            _haveFpRot = false;
-            _stockDistanceCleared = true;
-            AcceptDistance(0f);
-            _seatFrames = 0;
-            if (enabled)
-            {
-                SeatFirstPerson(false);
-                SnapCameraToBody();
-            }
+            FirstPerson=enabled; DistanceDriven=false; _haveFpRot=false;
+            _stockDistanceCleared=true;AcceptDistance(0f);_seatFrames=0;
+            ThirdPersonField?.SetValue(null,false);DrunkField?.SetValue(null,false);
+            var rig=LocalRig();
+            if(enabled) {if(rig!=null)ApplyFirstPersonView(rig);}
+            else RestoreFirstPersonView();
         }
-
         private static void AfterRestoreCamera()
         {
-            FirstPerson = false;
-            DistanceDriven = false;
-            _haveFpRot = false;
-            _stockDistanceCleared = true;
-            AcceptDistance(0f);
-            if (FovField != null)
-                FovField.SetValue(null, 60f);
-            SeatFirstPerson(true);
-            SnapCameraToBody();
+            SetFirstPerson(false); _flattenFrames=0;_tpWasOn=false;
+            FovField?.SetValue(null,60f);
+            var rig=LocalRig();if(rig!=null)WriteFov(rig,60f);
+        }
+        private static void RestoreFirstPersonView()
+        {
+            foreach(var kv in _fpHidden)if(kv.Key!=null)kv.Key.forceRenderingOff=kv.Value;
+            _fpHidden.Clear();_fpHiddenBody=null;
+            var rig=LocalRig();
+            if(rig!=null && rig.sceneCam!=null)
+            {
+                var state=rig.currentCameraState;
+                rig.sceneCam.transform.SetPositionAndRotation(state.position,state.rotation);
+            }
+        }
+        private static void ApplyFirstPersonView(CameraRigController rig)
+        {
+            var body=LocalBody();
+            if(body==null || body.healthComponent==null || !body.healthComponent.alive || rig.sceneCam==null || rig.targetBody!=body)
+            {
+                if(_fpHiddenBody!=null)RestoreFirstPersonView();
+                return;
+            }
+            if(_fpHiddenBody!=body)
+            {
+                RestoreFirstPersonView();_fpHiddenBody=body;
+            }
+            var model=body.modelLocator!=null?body.modelLocator.modelTransform:null;
+            if(model!=null && (_fpHidden.Count==0))
+                foreach(var r in model.GetComponentsInChildren<Renderer>(true))
+                    if(r!=null){_fpHidden[r]=r.forceRenderingOff;r.forceRenderingOff=true;}
+            var aim=body.aimOrigin;
+            var height=Mathf.Max(.4f,body.corePosition.y-body.footPosition.y);
+            aim.y=Mathf.Max(aim.y,body.footPosition.y+height*1.35f);
+            var position=aim+Vector3.up*Mathf.Clamp(height*.10f,.08f,.35f);
+            var rotation=rig.currentCameraState.rotation;
+            if(Physics.Linecast(aim,position,out var hit,LayerIndex.world.mask,QueryTriggerInteraction.Ignore))
+                position=hit.point-Vector3.up*.045f;
+            rig.sceneCam.transform.SetPositionAndRotation(position,rotation);
         }
 
         private static void AfterRuntimeTick()
         {
             RepairTimeScale();
             RepairStopwatch();
-            EnemyCloak.Tick();
+            StageEffects.Tick(); NoEnemySpawn.Tick(); EnemyCloak.Tick();
             HostVanilla.Tick();
             GuestFlight.Tick();
         }
@@ -885,8 +934,7 @@ namespace RoRCheatPanel.Channel
             var rig = LocalRig();
             if (rig == null)
                 return;
-            if (FirstPerson)
-                SetInstanceCameraDistance(rig, 0f);
+
             _seatFrames--;
         }
 
@@ -910,7 +958,7 @@ namespace RoRCheatPanel.Channel
             var rig = LocalRig();
             if (rig == null || !FirstPerson)
                 return;
-            SetInstanceCameraDistance(rig, 0f);
+
         }
 
         private static void ApplySeatedLook(CameraRigController rig)
@@ -1020,7 +1068,7 @@ namespace RoRCheatPanel.Channel
             }
         }
 
-        private static bool WindowOpened()
+        internal static bool WindowOpened()
         {
             var window = Type.GetType("RoRCheatPanel.UI.CheatWindow, RoRCheatPanel");
             var opened = window != null
@@ -1101,7 +1149,7 @@ namespace RoRCheatPanel.Channel
         {
             if (!IsLocal(__instance) || !FirstPerson || DistanceDriven)
                 return;
-            SetInstanceCameraDistance(__instance, 0f);
+
         }
 
         private static void AfterRigLateUpdate(CameraRigController __instance)
@@ -1112,6 +1160,7 @@ namespace RoRCheatPanel.Channel
                 FlattenRig(__instance);
             ApplyCameraSlider(__instance);
             HoldLook(__instance);
+            if(FirstPerson)ApplyFirstPersonView(__instance);else if(_fpHidden.Count>0)RestoreFirstPersonView();
         }
 
         private static void AfterSetCameraState(CameraRigController __instance)
@@ -1182,8 +1231,7 @@ namespace RoRCheatPanel.Channel
             var fov = ReadFov();
             if (Mathf.Abs(fov - 60f) > 0.5f)
                 WriteFov(rig, fov);
-            if (FirstPerson && !DistanceDriven)
-                SetInstanceCameraDistance(rig, 0f);
+
             var distance = DistanceDriven ? ReadDistance() : 0f;
             if (distance <= 0.05f || rig.sceneCam == null || FirstPerson)
                 return;
@@ -1243,7 +1291,7 @@ namespace RoRCheatPanel.Channel
             LerpStateField?.SetValue(rig, state);
             if (rig.sceneCam != null)
                 rig.sceneCam.transform.SetPositionAndRotation(anchor, rotation);
-            SetInstanceCameraDistance(rig, 0f);
+
             rig.SetCameraState(state);
         }
 

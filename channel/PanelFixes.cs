@@ -241,67 +241,24 @@ namespace RoRCheatPanel.Channel
         private static string _tip;
         private static Vector2 _tipAt;
 
-        public static bool SkipClippedTooltip()
+        public static bool SkipClippedTooltip() => false;
+        // Overlay inside the panel, after controls. Repaint only: never steals input.
+        internal static void DrawWindowTooltip(float panelWidth,float panelHeight)
         {
-            if (Event.current == null || Event.current.type != EventType.Repaint)
-                return false;
-            var text = GUI.tooltip;
-            if (string.IsNullOrEmpty(text))
-            {
-                _tip = null;
-                return false;
-            }
-
-            var mouse = Event.current.mousePosition;
-            var window = Type.GetType("RoRCheatPanel.UI.CheatWindow, RoRCheatPanel");
-            var rect = window?.GetField("_rect", BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null) is Rect area
-                ? area
-                : new Rect(48f, 48f, 1140f, 760f);
-            var scale = 1f;
-            var config = Type.GetType("RoRCheatPanel.CheatConfig, RoRCheatPanel");
-            var entry = config?.GetField("UiScale", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null);
-            if (entry?.GetType().GetProperty("Value")?.GetValue(entry) is float value)
-                scale = Mathf.Clamp(value, 0.6f, 2f);
-            _tip = text;
-            _tipAt = new Vector2((rect.x + mouse.x) * scale, (rect.y + mouse.y) * scale);
-            return false;
+            var e=Event.current;if(e==null||e.type!=EventType.Repaint||!ChannelPlugin.WindowOpened())return;
+            var text=GUI.tooltip;if(string.IsNullOrWhiteSpace(text))return;
+            var m=e.mousePosition;if(!new Rect(0,0,panelWidth,panelHeight).Contains(m))return;
+            var style=_tipStyle??(_tipStyle=new GUIStyle(GUI.skin.label){wordWrap=true,alignment=TextAnchor.UpperLeft,padding=new RectOffset(8,8,6,6),richText=true,clipping=TextClipping.Clip});
+            style.normal.textColor=Color.white;
+            float w=Mathf.Min(360f,panelWidth-16f),h=Mathf.Min(panelHeight-16f,style.CalcHeight(new GUIContent(text),w)+8f);
+            float x=Mathf.Clamp(m.x+16f,8f,panelWidth-w-8f),y=m.y-h-12f;
+            if(y<8f)y=m.y+20f;y=Mathf.Clamp(y,8f,panelHeight-h-8f);
+            var area=new Rect(x,y,w,h);var old=GUI.color;var oldContent=GUI.contentColor;
+            GUI.color=new Color(.055f,.055f,.075f,.98f);GUI.DrawTexture(area,Texture2D.whiteTexture);GUI.color=Color.white;GUI.contentColor=Color.white;
+            GUI.Label(area,text,style);GUI.color=old;GUI.contentColor=oldContent;
         }
-
-        public static void DrawFreeTooltip()
-        {
-            var text = _tip;
-            if (string.IsNullOrEmpty(text))
-                return;
-            var style = new GUIStyle(GUI.skin.box)
-            {
-                wordWrap = true,
-                alignment = TextAnchor.UpperLeft,
-                padding = new RectOffset(8, 8, 6, 6)
-            };
-            const float width = 360f;
-            var height = style.CalcHeight(new GUIContent(text), width) + 8f;
-            var mouse = _tipAt;
-            var x = mouse.x + 16f;
-            var y = mouse.y - height - 16f;
-            var limitX = Screen.width - 8f;
-            if (y < 4f)
-                y = mouse.y + 20f;
-            if (x + width > limitX)
-                x = Mathf.Max(4f, limitX - width);
-            if (x < 4f)
-                x = 4f;
-            _tipStyle = style;
-            GUI.Window(0x52C0E0, new Rect(x, y, width, height), DrawTipWindow, GUIContent.none, style);
-            GUI.BringWindowToFront(0x52C0E0);
-        }
-
+        public static void DrawFreeTooltip() { }
         private static GUIStyle _tipStyle;
-
-        private static void DrawTipWindow(int id)
-        {
-            var style = _tipStyle ?? GUI.skin.label;
-            GUI.Label(new Rect(8f, 6f, 344f, 200f), _tip ?? "", style);
-        }
 
         private static bool _sliderBusy;
 
